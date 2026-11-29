@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using CipherVault.Cryptography.Primitives;
 
 namespace CipherVault.Tests.Primitives;
@@ -112,5 +113,89 @@ public sealed class WordConverterTests
         Assert.Equal(original, buffer);
         Assert.Throws<ArgumentException>("destination", () => WordConverter.WriteUInt32BigEndian(0x12345678u, buffer));
         Assert.Equal(original, buffer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UInt16Conversions_RoundTripEveryWord(bool littleEndian)
+    {
+        Span<byte> buffer = stackalloc byte[sizeof(ushort)];
+        for (int candidate = 0; candidate <= ushort.MaxValue; candidate++)
+        {
+            ushort value = (ushort)candidate;
+            if (littleEndian)
+            {
+                WordConverter.WriteUInt16LittleEndian(value, buffer);
+                Assert.Equal(value, BinaryPrimitives.ReadUInt16LittleEndian(buffer));
+                Assert.Equal(value, WordConverter.ReadUInt16LittleEndian(buffer));
+            }
+            else
+            {
+                WordConverter.WriteUInt16BigEndian(value, buffer);
+                Assert.Equal(value, BinaryPrimitives.ReadUInt16BigEndian(buffer));
+                Assert.Equal(value, WordConverter.ReadUInt16BigEndian(buffer));
+            }
+        }
+    }
+
+    [Fact]
+    public void UInt32Conversions_MatchReferenceForDeterministicSamples()
+    {
+        AssertUInt32MatchesReference(0x00000000u);
+        AssertUInt32MatchesReference(0x00000001u);
+        AssertUInt32MatchesReference(0x7FFFFFFFu);
+        AssertUInt32MatchesReference(0x80000000u);
+        AssertUInt32MatchesReference(0xFFFFFFFFu);
+
+        var random = new Random(0x715EED);
+        for (int sample = 0; sample < 1024; sample++)
+        {
+            AssertUInt32MatchesReference((uint)random.NextInt64(0, (long)uint.MaxValue + 1));
+        }
+    }
+
+    [Fact]
+    public void Conversions_OnlyAccessTheSuppliedSlices()
+    {
+        byte[] buffer = [0xA5, 0xCC, 0xCC, 0xCC, 0xCC, 0x5A];
+        Span<byte> word16 = buffer.AsSpan(2, sizeof(ushort));
+        Span<byte> word32 = buffer.AsSpan(1, sizeof(uint));
+
+        WordConverter.WriteUInt16LittleEndian(0x1234, word16);
+        Assert.Equal(new byte[] { 0xA5, 0xCC, 0x34, 0x12, 0xCC, 0x5A }, buffer);
+        Assert.Equal((ushort)0x1234, WordConverter.ReadUInt16LittleEndian(word16));
+
+        WordConverter.WriteUInt16BigEndian(0x1234, word16);
+        Assert.Equal(new byte[] { 0xA5, 0xCC, 0x12, 0x34, 0xCC, 0x5A }, buffer);
+        Assert.Equal((ushort)0x1234, WordConverter.ReadUInt16BigEndian(word16));
+
+        WordConverter.WriteUInt32LittleEndian(0x12345678u, word32);
+        Assert.Equal(new byte[] { 0xA5, 0x78, 0x56, 0x34, 0x12, 0x5A }, buffer);
+        Assert.Equal(0x12345678u, WordConverter.ReadUInt32LittleEndian(word32));
+
+        WordConverter.WriteUInt32BigEndian(0x12345678u, word32);
+        Assert.Equal(new byte[] { 0xA5, 0x12, 0x34, 0x56, 0x78, 0x5A }, buffer);
+        Assert.Equal(0x12345678u, WordConverter.ReadUInt32BigEndian(word32));
+    }
+
+    private static void AssertUInt32MatchesReference(uint value)
+    {
+        Span<byte> expected = stackalloc byte[sizeof(uint)];
+        Span<byte> actual = stackalloc byte[sizeof(uint)];
+
+        BinaryPrimitives.WriteUInt32LittleEndian(expected, value);
+        uint littleEndian = WordConverter.ReadUInt32LittleEndian(expected);
+        Assert.Equal(value, littleEndian);
+        WordConverter.WriteUInt32LittleEndian(littleEndian, actual);
+        Assert.Equal(value, BinaryPrimitives.ReadUInt32LittleEndian(actual));
+        Assert.Equal(value, WordConverter.ReadUInt32LittleEndian(actual));
+
+        BinaryPrimitives.WriteUInt32BigEndian(expected, value);
+        uint bigEndian = WordConverter.ReadUInt32BigEndian(expected);
+        Assert.Equal(value, bigEndian);
+        WordConverter.WriteUInt32BigEndian(bigEndian, actual);
+        Assert.Equal(value, BinaryPrimitives.ReadUInt32BigEndian(actual));
+        Assert.Equal(value, WordConverter.ReadUInt32BigEndian(actual));
     }
 }

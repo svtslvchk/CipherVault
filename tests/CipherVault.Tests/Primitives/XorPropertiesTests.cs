@@ -114,4 +114,19 @@ public sealed class XorPropertiesTests
         Assert.Equal(expected, a ^ b);
         Assert.Equal(expected, ModularArithmetic.Add(a, b));
     }
+
+    [Fact]
+    public void Xor_IsCommutativeAndReversibleForEveryBytePair()
+    {
+        for (uint a = 0; a <= byte.MaxValue; a++)
+        {
+            for (uint b = 0; b <= byte.MaxValue; b++)
+            {
+                uint result = a ^ b;
+
+                Assert.Equal(b ^ a, result);
+                Assert.Equal(a, result ^ b);
+            }
+        }
+    }
 }

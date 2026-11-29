@@ -80,4 +80,36 @@ public sealed class WordRotationsTests
         Assert.Equal(WordRotations.RotateLeft(value, combinedCount), WordRotations.RotateLeft(left, secondCount));
         Assert.Equal(WordRotations.RotateRight(value, combinedCount), WordRotations.RotateRight(right, secondCount));
     }
+
+    [Theory]
+    [InlineData(0x00000000u, 0xFFFFFFFFu)]
+    [InlineData(0x80000001u, 0x55555555u)]
+    [InlineData(0x12345678u, 0xDEADBEEFu)]
+    public void Rotations_SatisfyPropertiesAcrossAllShiftCounts(uint a, uint b)
+    {
+        int setBits = BitOperations.PopCount(a);
+        for (int count = 0; count < 32; count++)
+        {
+            uint left = WordRotations.RotateLeft(a, count);
+            uint right = WordRotations.RotateRight(a, count);
+
+            Assert.Equal(BitOperations.RotateLeft(a, count), left);
+            Assert.Equal(BitOperations.RotateRight(a, count), right);
+            Assert.Equal(a, WordRotations.RotateRight(left, count));
+            Assert.Equal(a, WordRotations.RotateLeft(right, count));
+            Assert.Equal(left, WordRotations.RotateLeft(a, count + 32));
+            Assert.Equal(right, WordRotations.RotateRight(a, count + 32));
+            Assert.Equal(setBits, BitOperations.PopCount(left));
+            Assert.Equal(setBits, BitOperations.PopCount(right));
+            Assert.Equal(left ^ WordRotations.RotateLeft(b, count), WordRotations.RotateLeft(a ^ b, count));
+            Assert.Equal(right ^ WordRotations.RotateRight(b, count), WordRotations.RotateRight(a ^ b, count));
+
+            for (int next = 0; next < 32; next++)
+            {
+                int combined = (count + next) % 32;
+                Assert.Equal(BitOperations.RotateLeft(a, combined), WordRotations.RotateLeft(left, next));
+                Assert.Equal(BitOperations.RotateRight(a, combined), WordRotations.RotateRight(right, next));
+            }
+        }
+    }
 }

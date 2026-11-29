@@ -1,3 +1,4 @@
+using System.Numerics;
 using CipherVault.Cryptography.Primitives;
 
 namespace CipherVault.Tests.Primitives;
@@ -56,6 +57,8 @@ public sealed class BitPrimitivesTests
     [Theory]
     [InlineData(-1)]
     [InlineData(33)]
+    [InlineData(int.MinValue)]
+    [InlineData(int.MaxValue)]
     public void CreateMask_ThrowsForInvalidCount(int count)
     {
         Assert.Throws<ArgumentOutOfRangeException>("count", () => BitPrimitives.CreateMask(count));
@@ -64,6 +67,8 @@ public sealed class BitPrimitivesTests
     [Theory]
     [InlineData(-1)]
     [InlineData(32)]
+    [InlineData(int.MinValue)]
+    [InlineData(int.MaxValue)]
     public void SingleBitMethods_ThrowForInvalidIndex(int index)
     {
         Assert.Throws<ArgumentOutOfRangeException>("index", () => BitPrimitives.GetBit(0u, index));
@@ -79,10 +84,67 @@ public sealed class BitPrimitivesTests
     [InlineData(1, 32, "count")]
     [InlineData(32, 1, "count")]
     [InlineData(31, int.MaxValue, "count")]
+    [InlineData(int.MaxValue, 1, "offset")]
+    [InlineData(32, int.MinValue, "count")]
     public void ExtractBits_ThrowsForInvalidRange(int offset, int count, string parameterName)
     {
         Assert.Throws<ArgumentOutOfRangeException>(
             parameterName,
             () => BitPrimitives.ExtractBits(0u, offset, count));
+    }
+
+    [Fact]
+    public void CreateMask_CoversEveryLengthWithOnlyLowBitsSet()
+    {
+        for (int count = 0; count <= 32; count++)
+        {
+            uint mask = BitPrimitives.CreateMask(count);
+
+            Assert.Equal(count, BitOperations.PopCount(mask));
+            Assert.Equal(32 - count, BitOperations.LeadingZeroCount(mask));
+        }
+    }
+
+    [Theory]
+    [InlineData(0x00000000u)]
+    [InlineData(0xFFFFFFFFu)]
+    [InlineData(0x80000001u)]
+    [InlineData(0xAAAAAAAAu)]
+    [InlineData(0xDEADBEEFu)]
+    public void SingleBitMethods_MatchArithmeticAtEveryIndex(uint value)
+    {
+        for (int index = 0; index < 32; index++)
+        {
+            ulong weight = 1UL << index;
+            uint expectedBit = (uint)(value / weight % 2);
+            uint set = BitPrimitives.SetBit(value, index);
+            uint cleared = BitPrimitives.ClearBit(value, index);
+
+            Assert.Equal(expectedBit, BitPrimitives.GetBit(value, index));
+            Assert.Equal(value + (1u - expectedBit) * weight, (ulong)set);
+            Assert.Equal(value - expectedBit * weight, (ulong)cleared);
+            Assert.Equal(set, BitPrimitives.SetBit(set, index));
+            Assert.Equal(cleared, BitPrimitives.ClearBit(cleared, index));
+        }
+    }
+
+    [Theory]
+    [InlineData(0x00000000u)]
+    [InlineData(0xFFFFFFFFu)]
+    [InlineData(0x80000001u)]
+    [InlineData(0xAAAAAAAAu)]
+    [InlineData(0xDEADBEEFu)]
+    public void ExtractBits_MatchesArithmeticForEveryValidRange(uint value)
+    {
+        for (int offset = 0; offset <= 32; offset++)
+        {
+            ulong shifted = value / (1UL << offset);
+            for (int count = 0; count <= 32 - offset; count++)
+            {
+                uint expected = (uint)(shifted % (1UL << count));
+
+                Assert.Equal(expected, BitPrimitives.ExtractBits(value, offset, count));
+            }
+        }
     }
 }
