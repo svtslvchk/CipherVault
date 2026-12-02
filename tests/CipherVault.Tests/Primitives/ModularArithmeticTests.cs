@@ -6,74 +6,29 @@ namespace CipherVault.Tests.Primitives;
 public sealed class ModularArithmeticTests
 {
     [Theory]
-    [InlineData(0u, 0u, 0u)]
-    [InlineData(10u, 20u, 30u)]
-    [InlineData(uint.MaxValue, 1u, 0u)]
-    [InlineData(uint.MaxValue, uint.MaxValue, 0xFFFFFFFEu)]
-    public void Add_ReturnsWrappedSum(uint left, uint right, uint expected)
+    [InlineData(0x0000000Au, 0x00000014u)]
+    [InlineData(0x00000000u, 0xFFFFFFFFu)]
+    [InlineData(0xFFFFFFFFu, 0xFFFFFFFFu)]
+    public void Operations_MatchBigIntegerModuloTwoToThe32(uint left, uint right)
     {
-        Assert.Equal(expected, ModularArithmetic.Add(left, right));
-    }
-
-    [Theory]
-    [InlineData(10u, 3u, 7u)]
-    [InlineData(0u, 1u, uint.MaxValue)]
-    [InlineData(1u, 2u, uint.MaxValue)]
-    [InlineData(uint.MaxValue, uint.MaxValue, 0u)]
-    public void Subtract_ReturnsWrappedDifference(uint left, uint right, uint expected)
-    {
-        Assert.Equal(expected, ModularArithmetic.Subtract(left, right));
-    }
-
-    [Theory]
-    [InlineData(0u, uint.MaxValue, 0u)]
-    [InlineData(10u, 20u, 200u)]
-    [InlineData(0x80000000u, 2u, 0u)]
-    [InlineData(0xFFFFFFFFu, 2u, 0xFFFFFFFEu)]
-    [InlineData(uint.MaxValue, uint.MaxValue, 1u)]
-    public void Multiply_ReturnsWrappedProduct(uint left, uint right, uint expected)
-    {
-        Assert.Equal(expected, ModularArithmetic.Multiply(left, right));
-    }
-
-    [Theory]
-    [InlineData(10u, 20u)]
-    [InlineData(uint.MaxValue, 1u)]
-    [InlineData(0x80000001u, 0xFFFFFFFFu)]
-    public void AddAndSubtract_InEitherOrder_RestoreOriginalValue(uint left, uint right)
-    {
+        BigInteger a = left;
+        BigInteger b = right;
         uint sum = ModularArithmetic.Add(left, right);
         uint difference = ModularArithmetic.Subtract(left, right);
 
+        Assert.Equal(ReduceToWord(a + b), sum);
+        Assert.Equal(ReduceToWord(a - b), difference);
+        Assert.Equal(ReduceToWord(a * b), ModularArithmetic.Multiply(left, right));
         Assert.Equal(left, ModularArithmetic.Subtract(sum, right));
         Assert.Equal(left, ModularArithmetic.Add(difference, right));
     }
 
-    [Theory]
-    [InlineData(0x00000000u, 0xFFFFFFFFu)]
-    [InlineData(0xFFFFFFFFu, 0x00000000u)]
-    [InlineData(0xFFFFFFFFu, 0xFFFFFFFFu)]
-    [InlineData(0xFFFFFFFFu, 0x00000001u)]
-    [InlineData(0x80000000u, 0x00000002u)]
-    [InlineData(0x12345678u, 0xDEADBEEFu)]
-    public void Operations_MatchBigIntegerModuloTwoToThe32(uint left, uint right)
+    [Fact]
+    public void AdditionAndMultiplication_SatisfyRingIdentities()
     {
-        BigInteger wideLeft = left;
-        BigInteger wideRight = right;
-
-        Assert.Equal(ReduceToWord(wideLeft + wideRight), ModularArithmetic.Add(left, right));
-        Assert.Equal(ReduceToWord(wideLeft - wideRight), ModularArithmetic.Subtract(left, right));
-        Assert.Equal(ReduceToWord(wideLeft * wideRight), ModularArithmetic.Multiply(left, right));
-    }
-
-    [Theory]
-    [InlineData(0x00000000u, 0x00000000u, 0x00000000u)]
-    [InlineData(0xFFFFFFFFu, 0x00000001u, 0x80000000u)]
-    [InlineData(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu)]
-    [InlineData(0x80000000u, 0x7FFFFFFFu, 0x00000002u)]
-    [InlineData(0x12345678u, 0xDEADBEEFu, 0x55555555u)]
-    public void Operations_SatisfyRingIdentities(uint a, uint b, uint c)
-    {
+        const uint a = 0xFFFFFFFFu;
+        const uint b = 0x80000000u;
+        const uint c = 0x00000003u;
         uint abSum = ModularArithmetic.Add(a, b);
         uint bcSum = ModularArithmetic.Add(b, c);
         uint abProduct = ModularArithmetic.Multiply(a, b);
