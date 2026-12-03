@@ -78,4 +78,106 @@ public sealed class Rc6CipherTests
         Assert.Equal(expected, plaintext);
         Assert.Equal(originalCiphertext, ciphertext);
     }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(24)]
+    [InlineData(32)]
+    public void BlockRoundTrip_RestoresInputForEverySupportedKeySize(int keySize)
+    {
+        var random = new Random(0x5EED);
+        byte[] key = new byte[keySize];
+        byte[] block = new byte[16];
+        random.NextBytes(key);
+        random.NextBytes(block);
+
+        AssertRoundTrip(new Rc6Cipher(key), block);
+    }
+
+    [Fact]
+    public void BlockRoundTrip_RestoresAllOnesBlockWithAllOnesKey()
+    {
+        byte[] key = new byte[32];
+        byte[] block = new byte[16];
+        Array.Fill(key, byte.MaxValue);
+        Array.Fill(block, byte.MaxValue);
+
+        AssertRoundTrip(new Rc6Cipher(key), block);
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(17)]
+    public void BlockOperations_RejectInvalidInputLengthWithoutWriting(int inputLength)
+    {
+        ISymmetricCipher cipher = new Rc6Cipher(new byte[16]);
+        byte[] input = new byte[inputLength];
+        byte[] output = new byte[16];
+        Array.Fill(output, (byte)0xA5);
+
+        Assert.Throws<ArgumentException>("input", () => cipher.EncryptBlock(input, output));
+        Assert.All(output, value => Assert.Equal((byte)0xA5, value));
+        Assert.Throws<ArgumentException>("input", () => cipher.DecryptBlock(input, output));
+        Assert.All(output, value => Assert.Equal((byte)0xA5, value));
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(17)]
+    public void BlockOperations_RejectInvalidOutputLengthWithoutWriting(int outputLength)
+    {
+        ISymmetricCipher cipher = new Rc6Cipher(new byte[16]);
+        byte[] input = new byte[16];
+        byte[] output = new byte[outputLength];
+        Array.Fill(output, (byte)0xA5);
+
+        Assert.Throws<ArgumentException>("output", () => cipher.EncryptBlock(input, output));
+        Assert.All(output, value => Assert.Equal((byte)0xA5, value));
+        Assert.Throws<ArgumentException>("output", () => cipher.DecryptBlock(input, output));
+        Assert.All(output, value => Assert.Equal((byte)0xA5, value));
+    }
+
+    [Fact]
+    public void BlockOperations_ReuseOneInstanceAcrossDifferentBlocks()
+    {
+        byte[] key = Convert.FromHexString("00112233445566778899AABBCCDDEEFF1021324354657687");
+        ISymmetricCipher cipher = new Rc6Cipher(key);
+        byte[][] blocks =
+        [
+            Convert.FromHexString("000102030405060708090A0B0C0D0E0F"),
+            Convert.FromHexString("FFEEDDCCBBAA99887766554433221100"),
+            Convert.FromHexString("80402010080402010102040810204080")
+        ];
+        byte[][] ciphertexts = new byte[blocks.Length][];
+
+        for (int index = 0; index < blocks.Length; index++)
+        {
+            ciphertexts[index] = new byte[16];
+            cipher.EncryptBlock(blocks[index], ciphertexts[index]);
+        }
+
+        byte[] recovered = new byte[16];
+        for (int index = 0; index < blocks.Length; index++)
+        {
+            cipher.DecryptBlock(ciphertexts[index], recovered);
+            Assert.Equal(blocks[index], recovered);
+        }
+
+        byte[] repeatedCiphertext = new byte[16];
+        cipher.EncryptBlock(blocks[0], repeatedCiphertext);
+
+        Assert.Equal(ciphertexts[0], repeatedCiphertext);
+    }
+
+    private static void AssertRoundTrip(ISymmetricCipher cipher, byte[] plaintext)
+    {
+        byte[] expected = (byte[])plaintext.Clone();
+        byte[] ciphertext = new byte[16];
+        byte[] recovered = new byte[16];
+
+        cipher.EncryptBlock(plaintext, ciphertext);
+        cipher.DecryptBlock(ciphertext, recovered);
+
+        Assert.Equal(expected, recovered);
+    }
 }
