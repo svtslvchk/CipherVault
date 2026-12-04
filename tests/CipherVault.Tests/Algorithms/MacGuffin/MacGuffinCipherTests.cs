@@ -15,36 +15,44 @@ public sealed class MacGuffinCipherTests
     }
 
     [Fact]
-    public void BlockOperations_ReuseOneInstanceAndPreserveBothInputs()
+    public void BlockOperations_RoundTripSeededBlocksAndReuseEachCipher()
     {
-        byte[] key = Convert.FromHexString("00112233445566778899AABBCCDDEEFF");
-        ISymmetricCipher cipher = new MacGuffinCipher(key);
-        byte[] first = Convert.FromHexString("0123456789ABCDEF");
-        byte[] second = Convert.FromHexString("FEDCBA9876543210");
-        byte[] originalFirst = (byte[])first.Clone();
-        byte[] originalSecond = (byte[])second.Clone();
-        byte[] firstEncrypted = new byte[8];
-        byte[] secondEncrypted = new byte[8];
+        var random = new Random(0x4D4347);
+        byte[] key = new byte[16];
 
-        cipher.EncryptBlock(first, firstEncrypted);
-        cipher.EncryptBlock(second, secondEncrypted);
+        for (int keyIndex = 0; keyIndex < 40; keyIndex++)
+        {
+            random.NextBytes(key);
+            ISymmetricCipher cipher = new MacGuffinCipher(key);
+            byte[][] plaintexts = new byte[3][];
+            byte[][] ciphertexts = new byte[3][];
 
-        Assert.Equal(originalFirst, first);
-        Assert.Equal(originalSecond, second);
+            for (int blockIndex = 0; blockIndex < plaintexts.Length; blockIndex++)
+            {
+                byte[] input = new byte[8];
+                random.NextBytes(input);
+                plaintexts[blockIndex] = (byte[])input.Clone();
+                ciphertexts[blockIndex] = new byte[8];
 
-        byte[] originalFirstEncrypted = (byte[])firstEncrypted.Clone();
-        byte[] originalSecondEncrypted = (byte[])secondEncrypted.Clone();
-        byte[] recovered = new byte[8];
+                cipher.EncryptBlock(input, ciphertexts[blockIndex]);
 
-        cipher.DecryptBlock(firstEncrypted, recovered);
-        Assert.Equal(originalFirst, recovered);
-        cipher.DecryptBlock(secondEncrypted, recovered);
-        Assert.Equal(originalSecond, recovered);
-        Assert.Equal(originalFirstEncrypted, firstEncrypted);
-        Assert.Equal(originalSecondEncrypted, secondEncrypted);
+                Assert.Equal(plaintexts[blockIndex], input);
+            }
 
-        cipher.EncryptBlock(first, recovered);
-        Assert.Equal(originalFirstEncrypted, recovered);
+            byte[] output = new byte[8];
+            for (int blockIndex = 0; blockIndex < ciphertexts.Length; blockIndex++)
+            {
+                byte[] input = (byte[])ciphertexts[blockIndex].Clone();
+
+                cipher.DecryptBlock(input, output);
+
+                Assert.Equal(plaintexts[blockIndex], output);
+                Assert.Equal(ciphertexts[blockIndex], input);
+            }
+
+            cipher.EncryptBlock(plaintexts[0], output);
+            Assert.Equal(ciphertexts[0], output);
+        }
     }
 
     [Fact]

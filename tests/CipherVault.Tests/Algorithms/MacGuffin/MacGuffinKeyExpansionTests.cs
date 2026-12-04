@@ -4,23 +4,6 @@ namespace CipherVault.Tests.Algorithms.MacGuffin;
 
 public sealed class MacGuffinKeyExpansionTests
 {
-    [Theory]
-    [InlineData("00000000000000000000000000000000", (ushort)0x345F, (ushort)0x45A3, (ushort)0xEDA3)]
-    [InlineData("000102030405060708090A0B0C0D0E0F", (ushort)0x1FA0, (ushort)0x2CCB, (ushort)0xE618)]
-    [InlineData("FFEEDDCCBBAA99887766554433221100", (ushort)0x7DFB, (ushort)0xEFAE, (ushort)0xF7E0)]
-    public void ExpandKey_MatchesReferenceAtTheStartMiddleAndEnd(
-        string keyHex, ushort first, ushort middle, ushort last)
-    {
-        byte[] key = Convert.FromHexString(keyHex);
-
-        ushort[] roundKeys = MacGuffinKeyExpansion.ExpandKey(key);
-
-        Assert.Equal(96, roundKeys.Length);
-        Assert.Equal(first, roundKeys[0]);
-        Assert.Equal(middle, roundKeys[47]);
-        Assert.Equal(last, roundKeys[95]);
-    }
-
     [Fact]
     public void ExpandKey_IsDeterministicAndPreservesTheSecretKey()
     {

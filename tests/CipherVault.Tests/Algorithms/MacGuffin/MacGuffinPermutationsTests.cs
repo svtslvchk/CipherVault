@@ -5,34 +5,27 @@ namespace CipherVault.Tests.Algorithms.MacGuffin;
 
 public sealed class MacGuffinPermutationsTests
 {
-    [Fact]
-    public void ExtractSBoxInput_MatchesTable1InLeastSignificantBitOrder()
+    [Theory]
+    [InlineData(0, 2, 5, 6, 9, 11, 13)]
+    [InlineData(1, 1, 4, 7, 10, 8, 14)]
+    [InlineData(2, 3, 6, 8, 13, 0, 15)]
+    [InlineData(3, 12, 14, 1, 2, 4, 10)]
+    [InlineData(4, 0, 10, 3, 14, 6, 12)]
+    [InlineData(5, 7, 8, 12, 15, 1, 5)]
+    [InlineData(6, 9, 15, 5, 11, 2, 7)]
+    [InlineData(7, 11, 13, 0, 4, 3, 9)]
+    public void ExtractSBoxInput_MatchesTable1InLeastSignificantBitOrder(
+        int boxIndex, int a0, int a1, int b0, int b1, int c0, int c1)
     {
-        (int A0, int A1, int B0, int B1, int C0, int C1)[] positions =
-        [
-            (2, 5, 6, 9, 11, 13),
-            (1, 4, 7, 10, 8, 14),
-            (3, 6, 8, 13, 0, 15),
-            (12, 14, 1, 2, 4, 10),
-            (0, 10, 3, 14, 6, 12),
-            (7, 8, 12, 15, 1, 5),
-            (9, 15, 5, 11, 2, 7),
-            (11, 13, 0, 4, 3, 9)
-        ];
-
-        for (int boxIndex = 0; boxIndex < positions.Length; boxIndex++)
-        {
-            var (a0, a1, b0, b1, c0, c1) = positions[boxIndex];
-            Assert.Equal((byte)0x01, MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a0), 0, 0));
-            Assert.Equal((byte)0x02, MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a1), 0, 0));
-            Assert.Equal((byte)0x04, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, (ushort)(1 << b0), 0));
-            Assert.Equal((byte)0x08, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, (ushort)(1 << b1), 0));
-            Assert.Equal((byte)0x10, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, 0, (ushort)(1 << c0)));
-            Assert.Equal((byte)0x20, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, 0, (ushort)(1 << c1)));
-            Assert.Equal(
-                (byte)0x29,
-                MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a0), (ushort)(1 << b1), (ushort)(1 << c1)));
-        }
+        Assert.Equal((byte)0x01, MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a0), 0, 0));
+        Assert.Equal((byte)0x02, MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a1), 0, 0));
+        Assert.Equal((byte)0x04, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, (ushort)(1 << b0), 0));
+        Assert.Equal((byte)0x08, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, (ushort)(1 << b1), 0));
+        Assert.Equal((byte)0x10, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, 0, (ushort)(1 << c0)));
+        Assert.Equal((byte)0x20, MacGuffinPermutations.ExtractSBoxInput(boxIndex, 0, 0, (ushort)(1 << c1)));
+        Assert.Equal(
+            (byte)0x29,
+            MacGuffinPermutations.ExtractSBoxInput(boxIndex, (ushort)(1 << a0), (ushort)(1 << b1), (ushort)(1 << c1)));
     }
 
     [Fact]

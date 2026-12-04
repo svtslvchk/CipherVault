@@ -4,26 +4,21 @@ namespace CipherVault.Tests.Algorithms.MacGuffin;
 
 public sealed class MacGuffinSBoxesTests
 {
-    [Fact]
-    public void Substitute_AcceptsAll64InputsForEachOfTheEightBoxes()
+    [Theory]
+    [InlineData(0, "2003311002303321122002231331011203122220300301313123311212201003")]
+    [InlineData(1, "3113202103301202321001322003132103221231210330101320210230110233")]
+    [InlineData(2, "2301302301103012103221123203032131020330203312013013022113212012")]
+    [InlineData(3, "1332231100033021100120123122023321033000223113323310112312012002")]
+    [InlineData(4, "0223001210213301211013323103223003021231213210233033201302100121")]
+    [InlineData(5, "2213203031020321003113022013113230213012032123121302012110303203")]
+    [InlineData(6, "0330032130032132122131121023021010033332211012212331002302103102")]
+    [InlineData(7, "3103230202313110223110231002231010310211302222030302233031111023")]
+    public void Substitute_MatchesAll64EntriesInTable3(int boxIndex, string expected)
     {
-        for (int boxIndex = 0; boxIndex < 8; boxIndex++)
+        for (byte input = 0; input < 64; input++)
         {
-            for (byte input = 0; input < 64; input++)
-            {
-                Assert.InRange(MacGuffinSBoxes.Substitute(boxIndex, input), (byte)0, (byte)3);
-            }
+            Assert.Equal((byte)(expected[input] - '0'), MacGuffinSBoxes.Substitute(boxIndex, input));
         }
-    }
-
-    [Fact]
-    public void Substitute_MatchesTable3AtSelectedIndicesInEveryBox()
-    {
-        AssertColumn(0, [2, 3, 2, 1, 0, 2, 0, 3]);
-        AssertColumn(14, [2, 0, 1, 2, 0, 2, 3, 1]);
-        AssertColumn(31, [2, 1, 1, 3, 0, 2, 0, 0]);
-        AssertColumn(32, [0, 0, 3, 2, 0, 3, 1, 1]);
-        AssertColumn(63, [3, 3, 2, 2, 1, 3, 2, 3]);
     }
 
     [Theory]
