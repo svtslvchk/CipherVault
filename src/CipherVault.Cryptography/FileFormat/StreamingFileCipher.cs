@@ -7,73 +7,130 @@ using CipherVault.Cryptography.Padding;
 
 namespace CipherVault.Cryptography.FileFormat;
 
-internal static class StreamingFileCipher
+public static class StreamingFileCipher
 {
+    public const int MasterKeySizeInBytes = 32;
     internal const int BufferSize = 64 * 1024;
 
-    internal static Task EncryptFileAsync(
-        string sourcePath, string destinationPath, FileEncryptionAlgorithm algorithm,
-        ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> salt, CancellationToken cancellationToken = default)
+    private const string InvalidFileMessage = "The CipherVault file could not be authenticated or decrypted.";
+
+    public static byte[] GenerateMasterKey() => RandomNumberGenerator.GetBytes(MasterKeySizeInBytes);
+
+    public static Task EncryptFileAsync(
+        string sourcePath, string destinationPath, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
+        ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
     {
+        ValidateMasterKey(masterKey);
         return ProcessFileAsync(sourcePath, destinationPath,
-            (source, destination) => EncryptAsync(source, destination, source.Length, algorithm, key, salt, cancellationToken),
+            (source, destination) => EncryptAsync(source, destination, source.Length, algorithm, keySizeInBytes, masterKey, cancellationToken),
             cancellationToken);
     }
 
-    internal static Task DecryptFileUnauthenticatedAsync(
-        string sourcePath, string destinationPath, ReadOnlyMemory<byte> key, CancellationToken cancellationToken = default)
+    public static Task DecryptFileAsync(
+        string sourcePath, string destinationPath, ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
     {
+        ValidateMasterKey(masterKey);
         return ProcessFileAsync(sourcePath, destinationPath,
-            (source, destination) => DecryptUnauthenticatedAsync(source, destination, key, cancellationToken),
+            (source, destination) => DecryptAsync(source, destination, masterKey, cancellationToken),
             cancellationToken);
     }
 
     internal static async Task EncryptAsync(
-        Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm,
-        ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> salt, CancellationToken cancellationToken = default)
+        Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
+        ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
     {
         ValidateStreams(source, destination);
+        ValidateMasterKey(masterKey);
         ArgumentOutOfRangeException.ThrowIfNegative(plaintextLength);
         cancellationToken.ThrowIfCancellationRequested();
 
-        ISymmetricCipher cipher = CreateCipher(algorithm, key.Span);
-        int blockSize = cipher.BlockSizeInBytes;
+        int blockSize = EncryptedFileHeader.GetBlockSize(algorithm);
+        if (blockSize == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(algorithm));
+        }
+
         byte[] iv = RandomNumberGenerator.GetBytes(blockSize);
+        byte[] salt = RandomNumberGenerator.GetBytes(EncryptedFileHeader.SaltSizeInBytes);
         long ciphertextLength = checked(plaintextLength + (blockSize - plaintextLength % blockSize));
         var header = new EncryptedFileHeader(
-            algorithm, FileEncryptionMode.Cbc, cipher.KeySizeInBytes, salt.Span, iv, ciphertextLength);
+            algorithm, FileEncryptionMode.Cbc, keySizeInBytes, salt, iv, ciphertextLength);
+        ISymmetricCipher cipher = CreateCipher(header, masterKey.Span);
+        using IncrementalHash mac = CreateMac(masterKey.Span, salt);
 
-        await destination.WriteAsync(header.Serialize(), cancellationToken).ConfigureAwait(false);
-        await EncryptPayloadAsync(source, destination, plaintextLength, new CbcMode(cipher, iv), iv, cancellationToken)
+        byte[] headerBytes = header.Serialize();
+        mac.AppendData(headerBytes);
+        await destination.WriteAsync(headerBytes, cancellationToken).ConfigureAwait(false);
+        await EncryptPayloadAsync(source, destination, plaintextLength, new CbcMode(cipher, iv), iv, mac, cancellationToken)
             .ConfigureAwait(false);
 
-        // Reserve the format's authentication tag field until HMAC is integrated.
-        await destination.WriteAsync(new byte[EncryptedFileHeader.AuthenticationTagSizeInBytes], cancellationToken)
+        await destination.WriteAsync(mac.GetHashAndReset(), cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task DecryptAsync(
+        Stream source, Stream destination, ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
+    {
+        ValidateStreams(source, destination);
+        ValidateMasterKey(masterKey);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using FileStream snapshot = OpenCiphertextSnapshot();
+        byte[] operationKey = masterKey.ToArray();
+        EncryptedFileHeader header;
+        ISymmetricCipher cipher;
+        try
+        {
+            (EncryptedFileHeader parsedHeader, ReadOnlyMemory<byte> headerBytes) =
+                await EncryptedFileHeader.ReadFileHeaderAsync(source, cancellationToken).ConfigureAwait(false);
+            header = parsedHeader;
+            using IncrementalHash mac = CreateMac(operationKey, header.Salt);
+            mac.AppendData(headerBytes.Span);
+            await CopyAndVerifyCiphertextAsync(source, snapshot, header.CiphertextLength, mac, cancellationToken)
+                .ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            cipher = CreateCipher(header, operationKey);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        {
+            throw new CryptographicException(InvalidFileMessage);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(operationKey);
+        }
+
+        snapshot.Position = 0;
+        byte[] iv = header.Iv.ToArray();
+        await DecryptPayloadAsync(snapshot, destination, header.CiphertextLength, new CbcMode(cipher, iv), iv, cancellationToken)
             .ConfigureAwait(false);
     }
 
-    internal static async Task DecryptUnauthenticatedAsync(
-        Stream source, Stream destination, ReadOnlyMemory<byte> key, CancellationToken cancellationToken = default)
+    private static async Task CopyAndVerifyCiphertextAsync(
+        Stream source, Stream snapshot, long ciphertextLength, IncrementalHash mac, CancellationToken cancellationToken)
     {
-        ValidateStreams(source, destination);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        EncryptedFileHeader header = await EncryptedFileHeader.ReadFileHeaderAsync(source, cancellationToken)
-            .ConfigureAwait(false);
-        if (key.Length != header.KeySizeInBytes)
+        byte[] buffer = new byte[BufferSize];
+        for (long remaining = ciphertextLength; remaining > 0;)
         {
-            throw new ArgumentException("The key length does not match the file header.", nameof(key));
+            int count = (int)Math.Min(remaining, buffer.Length);
+            await source.ReadExactlyAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+            mac.AppendData(buffer.AsSpan(0, count));
+            await snapshot.WriteAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+            remaining -= count;
         }
 
-        ISymmetricCipher cipher = CreateCipher(header.Algorithm, key.Span);
-        byte[] iv = header.Iv.ToArray();
-        await DecryptPayloadAsync(source, destination, header.CiphertextLength, new CbcMode(cipher, iv), iv, cancellationToken)
-            .ConfigureAwait(false);
+        byte[] tag = new byte[EncryptedFileHeader.AuthenticationTagSizeInBytes];
+        await source.ReadExactlyAsync(tag, cancellationToken).ConfigureAwait(false);
+        if (await source.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0
+            || !CryptographicOperations.FixedTimeEquals(tag, mac.GetHashAndReset()))
+        {
+            throw new CryptographicException(InvalidFileMessage);
+        }
     }
 
     private static async Task EncryptPayloadAsync(
         Stream source, Stream destination, long plaintextLength, CbcMode mode, byte[] previous,
-        CancellationToken cancellationToken)
+        IncrementalHash mac, CancellationToken cancellationToken)
     {
         int blockSize = mode.BlockSizeInBytes;
         byte[] input = new byte[BufferSize];
@@ -86,6 +143,7 @@ internal static class StreamingFileCipher
             await source.ReadExactlyAsync(input.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
             mode.EncryptBlocks(input.AsSpan(0, count), output.AsSpan(0, count), previous);
             output.AsSpan(count - blockSize, blockSize).CopyTo(previous);
+            mac.AppendData(output.AsSpan(0, count));
             await destination.WriteAsync(output.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
             remaining -= count;
         }
@@ -98,6 +156,7 @@ internal static class StreamingFileCipher
 
         byte[] padded = Pkcs7Padding.Pad(input.AsSpan(0, tailLength), blockSize);
         mode.EncryptBlocks(padded, output.AsSpan(0, blockSize), previous);
+        mac.AppendData(output.AsSpan(0, blockSize));
         await destination.WriteAsync(output.AsMemory(0, blockSize), cancellationToken).ConfigureAwait(false);
     }
 
@@ -121,12 +180,14 @@ internal static class StreamingFileCipher
 
         await source.ReadExactlyAsync(input.AsMemory(0, blockSize), cancellationToken).ConfigureAwait(false);
         mode.DecryptBlocks(input.AsSpan(0, blockSize), output.AsSpan(0, blockSize), previous);
-        byte[] tail = Pkcs7Padding.Unpad(output.AsSpan(0, blockSize), blockSize);
-        await source.ReadExactlyAsync(input.AsMemory(0, EncryptedFileHeader.AuthenticationTagSizeInBytes), cancellationToken)
-            .ConfigureAwait(false);
-        if (await source.ReadAsync(input.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
+        byte[] tail;
+        try
         {
-            throw new InvalidDataException("The file contains unexpected data after the authentication tag.");
+            tail = Pkcs7Padding.Unpad(output.AsSpan(0, blockSize), blockSize);
+        }
+        catch (ArgumentException)
+        {
+            throw new CryptographicException(InvalidFileMessage);
         }
 
         await destination.WriteAsync(tail, cancellationToken).ConfigureAwait(false);
@@ -145,9 +206,7 @@ internal static class StreamingFileCipher
             await using var source = new FileStream(
                 sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using (var output = new FileStream(
-                temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (FileStream output = OpenPrivateFile(temporary, FileAccess.Write, FileOptions.None))
             {
                 temporaryCreated = true;
                 await transform(source, output).ConfigureAwait(false);
@@ -167,12 +226,85 @@ internal static class StreamingFileCipher
         }
     }
 
-    private static ISymmetricCipher CreateCipher(FileEncryptionAlgorithm algorithm, ReadOnlySpan<byte> key) => algorithm switch
+    private static FileStream OpenCiphertextSnapshot()
     {
-        FileEncryptionAlgorithm.Rc6 => new Rc6Cipher(key),
-        FileEncryptionAlgorithm.MacGuffin => new MacGuffinCipher(key),
-        _ => throw new ArgumentOutOfRangeException(nameof(algorithm))
-    };
+        string path = Path.Combine(Path.GetTempPath(), $".ciphervault-{Guid.NewGuid():N}.tmp");
+        if (OperatingSystem.IsWindows())
+        {
+            return OpenPrivateFile(path, FileAccess.ReadWrite, FileOptions.DeleteOnClose);
+        }
+
+        FileStream snapshot = OpenPrivateFile(path, FileAccess.ReadWrite, FileOptions.None);
+        try
+        {
+            File.Delete(path);
+            return snapshot;
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+    }
+
+    private static FileStream OpenPrivateFile(string path, FileAccess access, FileOptions extraOptions)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = access,
+            Share = FileShare.None,
+            BufferSize = BufferSize,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan | extraOptions
+        };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        return new FileStream(path, options);
+    }
+
+    private static ISymmetricCipher CreateCipher(EncryptedFileHeader header, ReadOnlySpan<byte> masterKey)
+    {
+        Span<byte> key = stackalloc byte[header.KeySizeInBytes];
+        try
+        {
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, key, header.Salt, "CipherVault/v1/encryption"u8);
+            return header.Algorithm switch
+            {
+                FileEncryptionAlgorithm.Rc6 => new Rc6Cipher(key),
+                FileEncryptionAlgorithm.MacGuffin => new MacGuffinCipher(key),
+                _ => throw new CryptographicException(InvalidFileMessage)
+            };
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    private static IncrementalHash CreateMac(ReadOnlySpan<byte> masterKey, ReadOnlySpan<byte> salt)
+    {
+        Span<byte> key = stackalloc byte[EncryptedFileHeader.AuthenticationTagSizeInBytes];
+        try
+        {
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, key, salt, "CipherVault/v1/authentication"u8);
+            return IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, key);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    private static void ValidateMasterKey(ReadOnlyMemory<byte> masterKey)
+    {
+        if (masterKey.Length != MasterKeySizeInBytes)
+        {
+            throw new ArgumentException("The master key must contain exactly 32 bytes.", nameof(masterKey));
+        }
+    }
 
     private static void ValidateStreams(Stream source, Stream destination)
     {

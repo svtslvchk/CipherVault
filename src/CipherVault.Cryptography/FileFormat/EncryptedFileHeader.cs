@@ -120,7 +120,7 @@ public sealed class EncryptedFileHeader
         return DecodeFileHeader(source, bytes[..headerSize], blockSize);
     }
 
-    internal static async Task<EncryptedFileHeader> ReadFileHeaderAsync(Stream source, CancellationToken cancellationToken)
+    internal static async Task<(EncryptedFileHeader Header, ReadOnlyMemory<byte> Bytes)> ReadFileHeaderAsync(Stream source, CancellationToken cancellationToken)
     {
         byte[] bytes = new byte[MaxHeaderSize];
         await ReadHeaderBytesAsync(source, bytes.AsMemory(0, IvOffset), cancellationToken).ConfigureAwait(false);
@@ -129,7 +129,7 @@ public sealed class EncryptedFileHeader
         await ReadHeaderBytesAsync(source, bytes.AsMemory(IvOffset, headerSize - IvOffset), cancellationToken)
             .ConfigureAwait(false);
 
-        return DecodeFileHeader(source, bytes.AsSpan(0, headerSize), blockSize);
+        return (DecodeFileHeader(source, bytes.AsSpan(0, headerSize), blockSize), bytes.AsMemory(0, headerSize));
     }
 
     private static EncryptedFileHeader DecodeFileHeader(Stream source, ReadOnlySpan<byte> bytes, int blockSize)
@@ -205,7 +205,7 @@ public sealed class EncryptedFileHeader
         }
     }
 
-    private static int GetBlockSize(FileEncryptionAlgorithm algorithm) => algorithm switch
+    internal static int GetBlockSize(FileEncryptionAlgorithm algorithm) => algorithm switch
     {
         FileEncryptionAlgorithm.Rc6 => 16,
         FileEncryptionAlgorithm.MacGuffin => 8,
