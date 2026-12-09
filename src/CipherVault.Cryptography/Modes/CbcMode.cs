@@ -22,7 +22,9 @@ public sealed class CbcMode : IBlockCipherMode
 
     public int BlockSizeInBytes { get; }
 
-    public void EncryptBlocks(ReadOnlySpan<byte> input, Span<byte> output)
+    public void EncryptBlocks(ReadOnlySpan<byte> input, Span<byte> output) => EncryptBlocks(input, output, _iv);
+
+    internal void EncryptBlocks(ReadOnlySpan<byte> input, Span<byte> output, ReadOnlySpan<byte> previous)
     {
         BlockModeBuffers.Validate(input, output, BlockSizeInBytes);
         if (input.IsEmpty)
@@ -33,7 +35,6 @@ public sealed class CbcMode : IBlockCipherMode
         Span<byte> mixed = BlockSizeInBytes <= 256
             ? stackalloc byte[BlockSizeInBytes]
             : new byte[BlockSizeInBytes];
-        ReadOnlySpan<byte> previous = _iv;
 
         for (int offset = 0; offset < input.Length; offset += BlockSizeInBytes)
         {
@@ -45,10 +46,11 @@ public sealed class CbcMode : IBlockCipherMode
         }
     }
 
-    public void DecryptBlocks(ReadOnlySpan<byte> input, Span<byte> output)
+    public void DecryptBlocks(ReadOnlySpan<byte> input, Span<byte> output) => DecryptBlocks(input, output, _iv);
+
+    internal void DecryptBlocks(ReadOnlySpan<byte> input, Span<byte> output, ReadOnlySpan<byte> previous)
     {
         BlockModeBuffers.Validate(input, output, BlockSizeInBytes);
-        ReadOnlySpan<byte> previous = _iv;
 
         for (int offset = 0; offset < input.Length; offset += BlockSizeInBytes)
         {

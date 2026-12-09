@@ -117,13 +117,40 @@ public sealed class EncryptedFileHeader
         int headerSize = GetHeaderSize(blockSize);
         ReadHeaderBytes(source, bytes[IvOffset..headerSize]);
 
-        EncryptedFileHeader header = Decode(bytes[..headerSize], blockSize);
+        return DecodeFileHeader(source, bytes[..headerSize], blockSize);
+    }
+
+    internal static async Task<EncryptedFileHeader> ReadFileHeaderAsync(Stream source, CancellationToken cancellationToken)
+    {
+        byte[] bytes = new byte[MaxHeaderSize];
+        await ReadHeaderBytesAsync(source, bytes.AsMemory(0, IvOffset), cancellationToken).ConfigureAwait(false);
+        int blockSize = ReadBlockSize(bytes.AsSpan(0, IvOffset));
+        int headerSize = GetHeaderSize(blockSize);
+        await ReadHeaderBytesAsync(source, bytes.AsMemory(IvOffset, headerSize - IvOffset), cancellationToken)
+            .ConfigureAwait(false);
+
+        return DecodeFileHeader(source, bytes.AsSpan(0, headerSize), blockSize);
+    }
+
+    private static EncryptedFileHeader DecodeFileHeader(Stream source, ReadOnlySpan<byte> bytes, int blockSize)
+    {
+        EncryptedFileHeader header = Decode(bytes, blockSize);
         if (source.CanSeek && source.Length - source.Position != header.CiphertextLength + AuthenticationTagSizeInBytes)
         {
             throw new InvalidDataException("The file length does not match the ciphertext length and authentication tag.");
         }
 
         return header;
+    }
+
+    private static async Task ReadHeaderBytesAsync(Stream source, Memory<byte> destination, CancellationToken cancellationToken)
+    {
+        int count = await source.ReadAtLeastAsync(
+            destination, destination.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+        if (count != destination.Length)
+        {
+            throw new InvalidDataException("The CipherVault header is incomplete.");
+        }
     }
 
     private static EncryptedFileHeader Decode(ReadOnlySpan<byte> bytes, int blockSize)
