@@ -3,7 +3,8 @@ using CipherVault.Contracts.Authentication;
 
 namespace CipherVault.Client;
 
-internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session, ConsoleFileUpload fileUpload)
+internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session,
+    ConsoleFileUpload fileUpload, ConsoleFileDownload fileDownload)
 {
     private const int MinimumUsernameLength = 3;
     private const int MaximumUsernameLength = 50;
@@ -52,7 +53,10 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
                 case "2":
                     await fileUpload.RunAsync();
                     break;
-                case "1" or "3" or "4":
+                case "3":
+                    await fileDownload.RunAsync();
+                    break;
+                case "1" or "4":
                     Console.WriteLine("Файловая операция будет доступна на следующем этапе.");
                     break;
                 case "5":

@@ -12,7 +12,7 @@ internal sealed class EncryptedFileUpload(FilesApiClient files, string? temporar
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using FileStream container = OpenTemporaryContainer();
+            await using FileStream container = TemporaryContainer.Open(temporaryDirectory);
             await StreamingFileCipher.EncryptWithPasswordAsync(source, container, length, algorithm, keySizeInBytes,
                 password, cancellationToken).ConfigureAwait(false);
             password.Span.Clear();
@@ -24,24 +24,5 @@ internal sealed class EncryptedFileUpload(FilesApiClient files, string? temporar
         {
             password.Span.Clear();
         }
-    }
-
-    private FileStream OpenTemporaryContainer()
-    {
-        string path = Path.Combine(temporaryDirectory ?? Path.GetTempPath(), $".ciphervault-upload-{Guid.NewGuid():N}.tmp");
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.ReadWrite,
-            Share = FileShare.None,
-            BufferSize = 64 * 1024,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose
-        };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
-
-        return new FileStream(path, options);
     }
 }

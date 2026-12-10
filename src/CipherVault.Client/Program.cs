@@ -14,7 +14,8 @@ catch (ArgumentException)
 using (client)
 {
     var fileUpload = new ConsoleFileUpload(new EncryptedFileUpload(client.Files));
-    await new ConsoleApplication(client.Auth, client.Session, fileUpload).RunAsync();
+    var fileDownload = new ConsoleFileDownload(client.Files);
+    await new ConsoleApplication(client.Auth, client.Session, fileUpload, fileDownload).RunAsync();
 }
 
 return 0;

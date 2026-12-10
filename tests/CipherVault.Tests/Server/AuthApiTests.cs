@@ -212,6 +212,7 @@ public sealed class AuthApiTests(AuthApiFactory factory) : IClassFixture<AuthApi
 public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifetime
 {
     internal const string TokenUsername = "token-owner";
+    internal const string TokenPassword = "Isolated test password";
     private const string Issuer = "CipherVault";
     private const string Audience = "CipherVault.Client";
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(64);
@@ -246,7 +247,7 @@ public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifet
         RegistrationResult registration = await auth.RegisterAsync(new RegisterRequest
         {
             Username = TokenUsername,
-            Password = "Isolated test password"
+            Password = TokenPassword
         });
         _tokenUserId = Assert.IsType<RegisterResponse>(registration.Response).Id;
     }

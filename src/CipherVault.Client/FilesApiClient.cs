@@ -39,7 +39,10 @@ public sealed class FilesApiClient
         return await _transport.ReadJsonAsync<FileMetadataResponse>(request, HttpStatusCode.Created, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task DownloadAsync(Guid id, Stream destination, CancellationToken cancellationToken = default)
+    public Task DownloadAsync(Guid id, Stream destination, CancellationToken cancellationToken = default) =>
+        DownloadWithNameAsync(id, destination, cancellationToken);
+
+    internal async Task<string?> DownloadWithNameAsync(Guid id, Stream destination, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
         if (!destination.CanWrite)
@@ -48,7 +51,7 @@ public sealed class FilesApiClient
         }
 
         using var request = _transport.CreateProtectedRequest(HttpMethod.Get, $"{FilesPath}/{id:D}");
-        await _transport.SendAsync(request, HttpStatusCode.OK, async (response, token) =>
+        return await _transport.SendAsync(request, HttpStatusCode.OK, async (response, token) =>
         {
             if (!string.Equals(response.Content.Headers.ContentType?.MediaType, BinaryContentType, StringComparison.OrdinalIgnoreCase))
             {
@@ -56,7 +59,8 @@ public sealed class FilesApiClient
             }
 
             await response.Content.CopyToAsync(destination, token).ConfigureAwait(false);
-            return true;
+            ContentDispositionHeaderValue? disposition = response.Content.Headers.ContentDisposition;
+            return disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
         }, cancellationToken).ConfigureAwait(false);
     }
 

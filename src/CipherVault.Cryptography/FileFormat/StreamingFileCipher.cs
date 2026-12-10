@@ -40,17 +40,13 @@ public static class StreamingFileCipher
         Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
         ReadOnlyMemory<char> password, CancellationToken cancellationToken = default)
     {
-        if (password.IsEmpty)
-        {
-            throw new ArgumentException("The file password must not be empty.", nameof(password));
-        }
-
+        ValidatePassword(password);
         cancellationToken.ThrowIfCancellationRequested();
         byte[] salt = RandomNumberGenerator.GetBytes(EncryptedFileHeader.SaltSizeInBytes);
         byte[] masterKey = new byte[MasterKeySizeInBytes];
         try
         {
-            Rfc2898DeriveBytes.Pbkdf2(password.Span, salt, masterKey, PasswordIterations, HashAlgorithmName.SHA256);
+            DerivePasswordMasterKey(password.Span, salt, masterKey);
             await EncryptAsync(source, destination, plaintextLength, algorithm, keySizeInBytes, masterKey, salt, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -58,6 +54,17 @@ public static class StreamingFileCipher
         {
             CryptographicOperations.ZeroMemory(masterKey);
         }
+    }
+
+    public static Task DecryptWithPasswordAsync(
+        Stream source, string destinationPath, ReadOnlyMemory<char> password, bool overwrite = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ValidatePassword(password);
+        return WriteOutputAsync(destinationPath,
+            destination => DecryptAsync(source, destination, ReadOnlyMemory<byte>.Empty, password, cancellationToken),
+            overwrite, cancellationToken);
     }
 
     internal static Task EncryptAsync(
@@ -97,15 +104,24 @@ public static class StreamingFileCipher
         await destination.WriteAsync(mac.GetHashAndReset(), cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task DecryptAsync(
-        Stream source, Stream destination, ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
+    internal static Task DecryptAsync(
+        Stream source, Stream destination, ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default) =>
+        DecryptAsync(source, destination, masterKey, ReadOnlyMemory<char>.Empty, cancellationToken);
+
+    private static async Task DecryptAsync(Stream source, Stream destination, ReadOnlyMemory<byte> masterKey,
+        ReadOnlyMemory<char> password, CancellationToken cancellationToken)
     {
         ValidateStreams(source, destination);
-        ValidateMasterKey(masterKey);
+        bool usesPassword = !password.IsEmpty;
+        if (!usesPassword)
+        {
+            ValidateMasterKey(masterKey);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         await using FileStream snapshot = OpenCiphertextSnapshot();
-        byte[] operationKey = masterKey.ToArray();
+        byte[] operationKey = usesPassword ? new byte[MasterKeySizeInBytes] : masterKey.ToArray();
         EncryptedFileHeader header;
         ISymmetricCipher cipher;
         try
@@ -113,15 +129,28 @@ public static class StreamingFileCipher
             (EncryptedFileHeader parsedHeader, ReadOnlyMemory<byte> headerBytes) =
                 await EncryptedFileHeader.ReadFileHeaderAsync(source, cancellationToken).ConfigureAwait(false);
             header = parsedHeader;
+            if (usesPassword)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                DerivePasswordMasterKey(password.Span, header.Salt, operationKey);
+            }
+
             using IncrementalHash mac = CreateMac(operationKey, header.Salt);
             mac.AppendData(headerBytes.Span);
-            await CopyAndVerifyCiphertextAsync(source, snapshot, header.CiphertextLength, mac, cancellationToken)
-                .ConfigureAwait(false);
+            try
+            {
+                await CopyAndVerifyCiphertextAsync(source, snapshot, header.CiphertextLength, mac, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (EndOfStreamException)
+            {
+                throw new CryptographicException(InvalidFileMessage);
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             cipher = CreateCipher(header, operationKey);
         }
-        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        catch (Exception exception) when (!usesPassword && (exception is InvalidDataException or EndOfStreamException))
         {
             throw new CryptographicException(InvalidFileMessage);
         }
@@ -228,23 +257,31 @@ public static class StreamingFileCipher
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        await using var source = new FileStream(
+            sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await WriteOutputAsync(destinationPath, output => transform(source, output), overwrite: false, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task WriteOutputAsync(string destinationPath, Func<FileStream, Task> transform,
+        bool overwrite, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         string destination = Path.GetFullPath(destinationPath);
         string temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".ciphervault-{Guid.NewGuid():N}.tmp");
         bool temporaryCreated = false;
         try
         {
-            await using var source = new FileStream(
-                sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
             await using (FileStream output = OpenPrivateFile(temporary, FileAccess.Write, FileOptions.None))
             {
                 temporaryCreated = true;
-                await transform(source, output).ConfigureAwait(false);
+                await transform(output).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, overwrite: false);
+            File.Move(temporary, destination, overwrite);
             temporaryCreated = false;
         }
         finally
@@ -335,6 +372,17 @@ public static class StreamingFileCipher
             throw new ArgumentException("The master key must contain exactly 32 bytes.", nameof(masterKey));
         }
     }
+
+    private static void ValidatePassword(ReadOnlyMemory<char> password)
+    {
+        if (password.IsEmpty)
+        {
+            throw new ArgumentException("The file password must not be empty.", nameof(password));
+        }
+    }
+
+    private static void DerivePasswordMasterKey(ReadOnlySpan<char> password, ReadOnlySpan<byte> salt, Span<byte> masterKey) =>
+        Rfc2898DeriveBytes.Pbkdf2(password, salt, masterKey, PasswordIterations, HashAlgorithmName.SHA256);
 
     private static void ValidateStreams(Stream source, Stream destination)
     {

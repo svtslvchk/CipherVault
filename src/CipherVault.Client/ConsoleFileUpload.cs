@@ -135,20 +135,14 @@ internal sealed class ConsoleFileUpload(EncryptedFileUpload uploader)
     private async Task EncryptAndUploadAsync(Stream source, long length, string name, FileEncryptionAlgorithm algorithm,
         int keySizeInBytes, Memory<char> password)
     {
-        using var cancellation = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancel = (_, args) =>
-        {
-            args.Cancel = true;
-            cancellation.Cancel();
-        };
-        Console.CancelKeyPress += cancel;
+        using var cancellation = new ConsoleOperationCancellation();
         try
         {
             Console.WriteLine("Шифрование и загрузка. Ctrl+C — отмена операции.");
             var file = await uploader.UploadAsync(source, length, name, algorithm, keySizeInBytes, password, cancellation.Token);
             Console.WriteLine($"Файл загружен. Идентификатор {file.Id:D}.");
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested)
         {
             Console.WriteLine("Загрузка отменена.");
         }
@@ -169,10 +163,6 @@ internal sealed class ConsoleFileUpload(EncryptedFileUpload uploader)
             or UnauthorizedAccessException or ArgumentException or OverflowException)
         {
             Console.WriteLine("Не удалось подготовить зашифрованный файл.");
-        }
-        finally
-        {
-            Console.CancelKeyPress -= cancel;
         }
     }
 }
