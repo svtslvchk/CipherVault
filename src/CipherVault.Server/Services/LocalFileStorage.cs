@@ -6,7 +6,8 @@ namespace CipherVault.Server.Services;
 public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogger<LocalFileStorage> logger) : IFileStorage
 {
     private const string PendingDeletionDirectory = ".pending-deletion";
-    private readonly string _rootPath = options.Value.RootPath;
+    private const FileAttributes DirectoryFlags = FileAttributes.Directory | FileAttributes.ReparsePoint;
+    private readonly string _rootPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath));
 
     public Task<string> SaveAsync(Stream source, CancellationToken cancellationToken = default) =>
         SaveAsync(source, Guid.NewGuid(), cancellationToken);
@@ -16,10 +17,10 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
 
-        Directory.CreateDirectory(_rootPath);
         string key = fileId.ToString("N");
-        string destination = Path.Combine(_rootPath, key);
-        string temporary = Path.Combine(_rootPath, $".upload-{key}.tmp");
+        CheckDirectoryPath(_rootPath, create: true);
+        string destination = GetChildPath(_rootPath, key);
+        string temporary = GetChildPath(_rootPath, $".upload-{key}.tmp");
         bool temporaryCreated = false;
 
         try
@@ -33,6 +34,7 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            CheckDirectoryPath(_rootPath);
             File.Move(temporary, destination, overwrite: false);
             temporaryCreated = false;
             return key;
@@ -43,6 +45,7 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
             {
                 try
                 {
+                    CheckDirectoryPath(_rootPath);
                     File.Delete(temporary);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -123,19 +126,20 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
 
     private string GetPendingDeletionPath(string original, bool createDirectory = false)
     {
-        string directory = Path.Combine(_rootPath, PendingDeletionDirectory);
-        if (createDirectory)
+        string directory = GetChildPath(_rootPath, PendingDeletionDirectory);
+        FileAttributes? attributes = GetAttributesIfPresent(directory);
+        if (attributes is null && createDirectory)
         {
             Directory.CreateDirectory(directory);
+            attributes = File.GetAttributes(directory);
         }
 
-        const FileAttributes directoryFlags = FileAttributes.Directory | FileAttributes.ReparsePoint;
-        if ((File.GetAttributes(directory) & directoryFlags) != FileAttributes.Directory)
+        if ((attributes & DirectoryFlags) != FileAttributes.Directory)
         {
             throw new IOException("The pending deletion path must be a regular directory.");
         }
 
-        return Path.Combine(directory, Path.GetFileName(original));
+        return GetChildPath(directory, Path.GetFileName(original));
     }
 
     private string GetPath(string storageKey)
@@ -145,11 +149,48 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
             throw new ArgumentException("The storage key must be a canonical server-generated identifier.", nameof(storageKey));
         }
 
-        return Path.Combine(_rootPath, storageKey);
+        CheckDirectoryPath(_rootPath);
+        return GetChildPath(_rootPath, storageKey);
+    }
+
+    private static string GetChildPath(string directory, string name)
+    {
+        string path = Path.GetFullPath(name, directory);
+        if (!string.Equals(Path.GetDirectoryName(path), directory, StringComparison.Ordinal))
+        {
+            throw new IOException("The storage entry must be inside its assigned directory.");
+        }
+
+        return path;
+    }
+
+    private static void CheckDirectoryPath(string path, bool create = false)
+    {
+        string current = Path.GetPathRoot(path)!;
+        foreach (string segment in path[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            FileAttributes? attributes = GetAttributesIfPresent(current);
+            if (attributes is null)
+            {
+                if (!create)
+                {
+                    return;
+                }
+
+                Directory.CreateDirectory(current);
+                attributes = File.GetAttributes(current);
+            }
+
+            if ((attributes.Value & DirectoryFlags) != FileAttributes.Directory)
+            {
+                throw new IOException("The storage path must consist of regular directories.");
+            }
+        }
     }
 
     private static bool IsRegularFile(string path) =>
-        GetAttributesIfPresent(path) is { } attributes && (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+        GetAttributesIfPresent(path) is { } attributes && (attributes & DirectoryFlags) == 0;
 
     private static bool RequireRegularFileIfPresent(string path)
     {
@@ -158,7 +199,7 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
             return false;
         }
 
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+        if ((attributes & DirectoryFlags) != 0)
         {
             throw new IOException("The storage entry must be a regular file.");
         }

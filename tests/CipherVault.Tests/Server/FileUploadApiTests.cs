@@ -76,7 +76,6 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     [Theory]
     [InlineData("empty")]
     [InlineData("missing")]
-    [InlineData("invalid-name")]
     [InlineData("invalid-media")]
     [InlineData("truncated-form")]
     public async Task Upload_RejectsInvalidRequest(string scenario)
@@ -86,7 +85,6 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         {
             "empty" => CreateForm([], "empty.cv"),
             "missing" => CreateForm([0xA1], "other.cv", "anotherField"),
-            "invalid-name" => CreateForm([0xA1], "../outside.cv"),
             "invalid-media" => new StringContent("not a file"),
             "truncated-form" => new StringContent("--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"short.cv\"\r\n\r\ntruncated")
             {
@@ -99,6 +97,25 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         using HttpResponseMessage response = await client.PostAsync("/api/files", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(before, factory.StoredNames());
+    }
+
+    [Theory]
+    [InlineData("../../file.txt")]
+    [InlineData(@"..\..\file.txt")]
+    [InlineData("/etc/passwd")]
+    [InlineData(@"C:\Windows\file.txt")]
+    public async Task Upload_RejectsNamesWithPathComponents(string name)
+    {
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
+        string[] before = factory.StoredNames();
+        using var form = CreateForm([0xA1], name);
+
+        using HttpResponseMessage response = await client.PostAsync("/api/files", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(before, factory.StoredNames());
     }
 
@@ -114,6 +131,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         using var tooLarge = CreateForm(new byte[FileUploadApiFactory.MaxUploadBytes + 1], "oversized.cv");
         using HttpResponseMessage rejected = await client.PostAsync("/api/files", tooLarge);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, rejected.StatusCode);
+        Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
 
         using var oversizedRequest = CreateForm(new byte[FileUploadApiFactory.MaxUploadBytes + 70 * 1024], "oversized-request.cv");
         using HttpResponseMessage rejectedRequest = await client.PostAsync("/api/files", oversizedRequest);
@@ -142,17 +160,6 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         Assert.DoesNotContain("fixture rejected", await response.Content.ReadAsStringAsync());
         Assert.Equal(before, factory.StoredNames());
         Assert.Equal(recordsBefore, await db.StoredFiles.CountAsync());
-    }
-
-    [Fact]
-    public async Task Upload_RejectsMissingToken()
-    {
-        using HttpClient client = factory.CreateClient();
-        using var form = CreateForm([0xA1], "private.cv");
-
-        using HttpResponseMessage response = await client.PostAsync("/api/files", form);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]

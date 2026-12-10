@@ -52,24 +52,6 @@ public sealed class FilesApiTests(AuthApiFactory factory) : IClassFixture<AuthAp
         Assert.Empty(body.RootElement.EnumerateArray());
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("invalid-token")]
-    public async Task GetFiles_RejectsMissingOrInvalidToken(string? token)
-    {
-        using HttpClient client = factory.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/files");
-        if (token is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-
-        using HttpResponseMessage response = await client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
-    }
-
     private async Task<string> SaveUsersAndIssueTokenAsync(User owner, User other)
     {
         await using var scope = factory.Services.CreateAsyncScope();

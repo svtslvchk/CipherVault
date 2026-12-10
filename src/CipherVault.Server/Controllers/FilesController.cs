@@ -9,15 +9,15 @@ namespace CipherVault.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/files")]
-public sealed class FilesController(
-    FileMetadataService files, ICurrentUserService currentUser, ILogger<FilesController> logger) : ControllerBase
+public sealed class FilesController(FileMetadataService files, ICurrentUserService currentUser) : ControllerBase
 {
     private const int MaxFileNameLength = 255;
 
     [HttpGet]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<IReadOnlyList<FileMetadataResponse>>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<IReadOnlyList<FileMetadataResponse>>> Get(CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not Guid ownerId)
@@ -31,8 +31,8 @@ public sealed class FilesController(
     [HttpGet("{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK, "application/octet-stream")]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
     {
@@ -41,29 +41,16 @@ public sealed class FilesController(
             return Challenge();
         }
 
-        try
-        {
-            var download = await files.OpenDownloadAsync(ownerId, id, cancellationToken);
-            if (download is not { } file)
-            {
-                return NotFound();
-            }
-
-            return File(file.Content, "application/octet-stream", file.Name);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogError(exception, "Could not open file {FileId} for download.", id);
-            return Problem(statusCode: StatusCodes.Status500InternalServerError);
-        }
+        var download = await files.OpenDownloadAsync(ownerId, id, cancellationToken);
+        return download is { } file ? File(file.Content, "application/octet-stream", file.Name) : NotFound();
     }
 
     [HttpPost]
     [FileUploadRequest]
     [ProducesResponseType<FileMetadataResponse>(StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<FileMetadataResponse>> Upload([Required] IFormFile? file, CancellationToken cancellationToken)
     {
@@ -92,22 +79,14 @@ public sealed class FilesController(
             return BadRequest();
         }
 
-        try
-        {
-            FileMetadataResponse result = await files.UploadAsync(ownerId, name, file, cancellationToken);
-            return CreatedAtAction(nameof(Download), new { id = result.Id }, result);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogError(exception, "Could not complete the file upload.");
-            return Problem(statusCode: StatusCodes.Status500InternalServerError);
-        }
+        FileMetadataResponse result = await files.UploadAsync(ownerId, name, file, cancellationToken);
+        return CreatedAtAction(nameof(Download), new { id = result.Id }, result);
     }
 
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
@@ -116,14 +95,6 @@ public sealed class FilesController(
             return Challenge();
         }
 
-        try
-        {
-            return await files.DeleteAsync(ownerId, id, cancellationToken) ? NoContent() : NotFound();
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogError(exception, "Could not delete file {FileId}.", id);
-            return Problem(statusCode: StatusCodes.Status500InternalServerError);
-        }
+        return await files.DeleteAsync(ownerId, id, cancellationToken) ? NoContent() : NotFound();
     }
 }

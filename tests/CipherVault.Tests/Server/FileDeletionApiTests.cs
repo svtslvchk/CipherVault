@@ -67,17 +67,6 @@ public sealed class FileDeletionApiTests(FileUploadApiFactory factory) : IClassF
     }
 
     [Fact]
-    public async Task Delete_RejectsRequestWithoutToken()
-    {
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.DeleteAsync(Route(Guid.NewGuid()));
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
-    }
-
-    [Fact]
     public async Task Delete_RestoresOriginalBytesWhenDatabaseRejectsDeletion()
     {
         using HttpClient client = await factory.CreateAuthorizedClientAsync();

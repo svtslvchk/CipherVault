@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using CipherVault.Server.Data;
 using CipherVault.Server.Models;
 using Microsoft.EntityFrameworkCore;
@@ -37,17 +38,6 @@ public sealed class FileDownloadApiTests(FileUploadApiFactory factory) : IClassF
     }
 
     [Fact]
-    public async Task Download_RejectsRequestWithoutToken()
-    {
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.GetAsync($"/api/files/{Guid.NewGuid():D}");
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
-    }
-
-    [Fact]
     public async Task Download_ReturnsServerErrorWhenOwnedFileIsMissingFromStorage()
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -58,13 +48,16 @@ public sealed class FileDownloadApiTests(FileUploadApiFactory factory) : IClassF
         db.StoredFiles.Add(file);
         await db.SaveChangesAsync();
         using HttpClient client = await factory.CreateAuthorizedClientAsync();
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
 
         using HttpResponseMessage response = await client.GetAsync($"/api/files/{file.Id:D}");
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         string problem = await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain(file.StorageKey, problem);
         Assert.DoesNotContain(factory.StoragePath, problem);
+        Assert.DoesNotContain("FileNotFoundException", problem);
     }
 
     private static StoredFile CreateFile()

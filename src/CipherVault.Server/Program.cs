@@ -13,6 +13,7 @@ using Microsoft.OpenApi;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
 builder.Services.Configure<ApiBehaviorOptions>(options => options.SuppressConsumesConstraintForFormFileParameters = true);
 builder.Services.AddHealthChecks();
 builder.Services.AddOpenApi(options =>
@@ -92,7 +93,20 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api/files"), filesApi =>
+{
+    filesApi.UseExceptionHandler(new ExceptionHandlerOptions
+    {
+        ExceptionHandler = WriteFileProblemAsync,
+        SuppressDiagnosticsCallback = static _ => false
+    });
+    filesApi.UseStatusCodePages(context => WriteFileProblemAsync(context.HttpContext));
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+static Task WriteFileProblemAsync(HttpContext context) =>
+    Results.Problem(statusCode: context.Response.StatusCode).ExecuteAsync(context);
