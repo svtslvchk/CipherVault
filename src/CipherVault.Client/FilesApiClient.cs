@@ -17,6 +17,11 @@ public sealed class FilesApiClient
         using var request = _transport.CreateProtectedRequest(HttpMethod.Get, FilesPath);
         FileMetadataResponse[] files = await _transport.ReadJsonAsync<FileMetadataResponse[]>(request, HttpStatusCode.OK, cancellationToken)
             .ConfigureAwait(false);
+        if (Array.Exists(files, file => file is null))
+        {
+            throw ApiTransport.InvalidResponse();
+        }
+
         return files;
     }
 

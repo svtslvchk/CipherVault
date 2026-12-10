@@ -4,7 +4,7 @@ using CipherVault.Contracts.Authentication;
 namespace CipherVault.Client;
 
 internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session,
-    ConsoleFileUpload fileUpload, ConsoleFileDownload fileDownload)
+    ConsoleFileList fileList, ConsoleFileUpload fileUpload, ConsoleFileDownload fileDownload)
 {
     private const int MinimumUsernameLength = 3;
     private const int MaximumUsernameLength = 50;
@@ -18,7 +18,7 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
             CurrentUserResponse? user = session.CurrentUser;
             if (fileMenuWasShown && user is null)
             {
-                Console.WriteLine("Срок действия сессии истёк. Войдите снова.");
+                Console.WriteLine("Сессия истекла или была отклонена. Войдите снова.");
             }
 
             fileMenuWasShown = user is not null;
@@ -29,45 +29,74 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
                 return;
             }
 
-            if (user is null)
-            {
-                if (choice is "1" or "2")
-                {
-                    await AuthenticateAsync(register: choice == "1");
-                }
-                else
-                {
-                    Console.WriteLine("Выберите пункт меню по номеру.");
-                }
-
-                continue;
-            }
-
-            if (!session.IsAuthenticated)
+            if (user is not null && !session.IsAuthenticated)
             {
                 continue;
             }
 
-            switch (choice)
+            try
             {
-                case "2":
-                    await fileUpload.RunAsync();
-                    break;
-                case "3":
-                    await fileDownload.RunAsync();
-                    break;
-                case "1" or "4":
-                    Console.WriteLine("Файловая операция будет доступна на следующем этапе.");
-                    break;
-                case "5":
+                if (user is null)
+                {
+                    if (choice is "1" or "2")
+                    {
+                        await AuthenticateAsync(register: choice == "1");
+                    }
+                    else
+                    {
+                        Console.WriteLine("Выберите пункт меню по номеру.");
+                    }
+                }
+                else if (choice == "5")
+                {
                     session.SignOut();
                     fileMenuWasShown = false;
                     Console.WriteLine("Вы вышли из аккаунта.");
-                    break;
-                default:
-                    Console.WriteLine("Выберите пункт меню по номеру.");
-                    break;
+                }
+                else
+                {
+                    await RunFileActionAsync(choice);
+                }
             }
+            catch (CipherVaultApiException exception) when (user is not null && exception.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                session.SignOut();
+            }
+            catch (Exception exception)
+            {
+                if (ConsoleErrors.Describe(exception) is not string message)
+                {
+                    throw;
+                }
+
+                Console.WriteLine(message);
+            }
+        }
+    }
+
+    private async Task RunFileActionAsync(string choice)
+    {
+        switch (choice)
+        {
+            case "1":
+                await fileList.ShowAsync();
+                break;
+            case "2":
+                await fileUpload.RunAsync();
+                break;
+            case "3":
+                if (await fileList.SelectAsync() is { } file)
+                {
+                    await fileDownload.RunAsync(file.Id);
+                }
+
+                break;
+            case "4":
+                await fileList.DeleteAsync();
+                break;
+            default:
+                Console.WriteLine("Выберите пункт меню по номеру.");
+                break;
         }
     }
 
@@ -82,7 +111,7 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
         }
         else
         {
-            Console.WriteLine($"Файлы пользователя {DisplayName(user.Username)}");
+            Console.WriteLine($"Файлы пользователя {ConsoleText.Safe(user.Username)}");
             Console.WriteLine("1. Просмотреть список файлов");
             Console.WriteLine("2. Загрузить файл");
             Console.WriteLine("3. Скачать файл");
@@ -152,7 +181,7 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
             if (register)
             {
                 RegisterResponse response = await auth.RegisterAsync(new RegisterRequest { Username = username, Password = password });
-                Console.WriteLine($"Пользователь {DisplayName(response.Username)} зарегистрирован. Теперь можно войти.");
+                Console.WriteLine($"Пользователь {ConsoleText.Safe(response.Username)} зарегистрирован. Теперь можно войти.");
             }
             else
             {
@@ -160,24 +189,13 @@ internal sealed class ConsoleApplication(AuthApiClient auth, UserSession session
                 Console.WriteLine("Вход выполнен.");
             }
         }
-        catch (TimeoutException)
+        catch (CipherVaultApiException exception) when (register && exception.StatusCode == HttpStatusCode.Conflict)
         {
-            Console.WriteLine("Сервер не ответил вовремя. Повторите попытку.");
+            Console.WriteLine("Это имя пользователя уже занято.");
         }
-        catch (CipherVaultApiException exception)
+        catch (CipherVaultApiException exception) when (!register && exception.StatusCode == HttpStatusCode.Unauthorized)
         {
-            Console.WriteLine(exception.StatusCode switch
-            {
-                HttpStatusCode.Conflict when register => "Это имя пользователя уже занято.",
-                HttpStatusCode.Unauthorized when !register => "Неверное имя пользователя или пароль.",
-                HttpStatusCode.BadRequest => "Сервер отклонил введённые данные.",
-                null when exception.InnerException is HttpRequestException or HttpIOException => "Не удалось связаться с сервером.",
-                null => "Сервер вернул некорректный ответ.",
-                _ => $"Сервер вернул ошибку HTTP {(int)exception.StatusCode.Value}."
-            });
+            Console.WriteLine("Неверное имя пользователя или пароль.");
         }
     }
-
-    private static string DisplayName(string username) =>
-        string.Concat(username.Select(character => char.IsControl(character) ? '\uFFFD' : character));
 }

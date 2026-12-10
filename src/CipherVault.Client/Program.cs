@@ -13,9 +13,18 @@ catch (ArgumentException)
 
 using (client)
 {
-    var fileUpload = new ConsoleFileUpload(new EncryptedFileUpload(client.Files));
-    var fileDownload = new ConsoleFileDownload(client.Files);
-    await new ConsoleApplication(client.Auth, client.Session, fileUpload, fileDownload).RunAsync();
+    try
+    {
+        var fileUpload = new ConsoleFileUpload(new EncryptedFileUpload(client.Files));
+        var fileDownload = new ConsoleFileDownload(client.Files);
+        var fileList = new ConsoleFileList(client.Files, Console.In, Console.Out);
+        await new ConsoleApplication(client.Auth, client.Session, fileList, fileUpload, fileDownload).RunAsync();
+    }
+    catch (Exception)
+    {
+        Console.Error.WriteLine("Не удалось продолжить работу клиента.");
+        return 1;
+    }
 }
 
 return 0;

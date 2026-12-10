@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using CipherVault.Cryptography.FileFormat;
 
@@ -15,38 +14,52 @@ internal sealed class ConsoleFileUpload(EncryptedFileUpload uploader)
             return;
         }
 
+        if (ConsoleText.ResolveLocalPath(path) is not string sourcePath)
+        {
+            return;
+        }
+
+        await using FileStream? source = OpenSource(sourcePath);
+        if (source is null)
+        {
+            return;
+        }
+
+        string name = Path.GetFileName(source.Name);
+        long length = source.Length;
+        if (name.Any(char.IsControl))
+        {
+            Console.WriteLine("Имя файла содержит недопустимые символы.");
+            return;
+        }
+
+        Console.WriteLine($"Выбран файл {name}, {length} байт.");
+        if (ReadEncryptionOptions() is not { } options)
+        {
+            return;
+        }
+
+        char[] password = new char[PasswordInput.MaximumLength];
         try
         {
-            string sourcePath = path.Length >= 2 && path[0] == '"' && path[^1] == '"' ? path[1..^1] : path;
-            await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            if (ReadEncryptionPassword(password) is int passwordLength)
+            {
+                await EncryptAndUploadAsync(source, length, name, options.Algorithm, options.KeySizeInBytes,
+                    password.AsMemory(0, passwordLength));
+            }
+        }
+        finally
+        {
+            password.AsSpan().Clear();
+        }
+    }
+
+    private static FileStream? OpenSource(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            string name = Path.GetFileName(source.Name);
-            long length = source.Length;
-            if (name.Any(char.IsControl))
-            {
-                Console.WriteLine("Имя файла содержит недопустимые символы.");
-                return;
-            }
-
-            Console.WriteLine($"Выбран файл {name}, {length} байт.");
-            if (ReadEncryptionOptions() is not { } options)
-            {
-                return;
-            }
-
-            char[] password = new char[PasswordInput.MaximumLength];
-            try
-            {
-                if (ReadEncryptionPassword(password) is int passwordLength)
-                {
-                    await EncryptAndUploadAsync(source, length, name, options.Algorithm, options.KeySizeInBytes,
-                        password.AsMemory(0, passwordLength));
-                }
-            }
-            finally
-            {
-                password.AsSpan().Clear();
-            }
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -56,10 +69,8 @@ internal sealed class ConsoleFileUpload(EncryptedFileUpload uploader)
         {
             Console.WriteLine("Нет доступа для чтения файла.");
         }
-        catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException)
-        {
-            Console.WriteLine("Не удалось прочитать выбранный файл.");
-        }
+
+        return null;
     }
 
     private static (FileEncryptionAlgorithm Algorithm, int KeySizeInBytes)? ReadEncryptionOptions()
@@ -142,25 +153,7 @@ internal sealed class ConsoleFileUpload(EncryptedFileUpload uploader)
             var file = await uploader.UploadAsync(source, length, name, algorithm, keySizeInBytes, password, cancellation.Token);
             Console.WriteLine($"Файл загружен. Идентификатор {file.Id:D}.");
         }
-        catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested)
-        {
-            Console.WriteLine("Загрузка отменена.");
-        }
-        catch (CipherVaultApiException exception)
-        {
-            Console.WriteLine(exception.StatusCode switch
-            {
-                HttpStatusCode.RequestEntityTooLarge => "Зашифрованный файл превышает лимит загрузки сервера.",
-                HttpStatusCode.Unauthorized => "Загрузка прервана.",
-                _ => "Не удалось загрузить зашифрованный файл на сервер."
-            });
-        }
-        catch (TimeoutException)
-        {
-            Console.WriteLine("Истекло время ожидания загрузки.");
-        }
-        catch (Exception exception) when (exception is CryptographicException or IOException or InvalidDataException
-            or UnauthorizedAccessException or ArgumentException or OverflowException)
+        catch (Exception exception) when (exception is CryptographicException or InvalidDataException or OverflowException)
         {
             Console.WriteLine("Не удалось подготовить зашифрованный файл.");
         }
