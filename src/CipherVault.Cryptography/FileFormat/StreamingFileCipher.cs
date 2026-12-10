@@ -12,6 +12,7 @@ public static class StreamingFileCipher
     public const int MasterKeySizeInBytes = 32;
     internal const int BufferSize = 64 * 1024;
 
+    private const int PasswordIterations = 600_000;
     private const string InvalidFileMessage = "The CipherVault file could not be authenticated or decrypted.";
 
     public static byte[] GenerateMasterKey() => RandomNumberGenerator.GetBytes(MasterKeySizeInBytes);
@@ -35,9 +36,38 @@ public static class StreamingFileCipher
             cancellationToken);
     }
 
-    internal static async Task EncryptAsync(
+    public static async Task EncryptWithPasswordAsync(
         Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
-        ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default)
+        ReadOnlyMemory<char> password, CancellationToken cancellationToken = default)
+    {
+        if (password.IsEmpty)
+        {
+            throw new ArgumentException("The file password must not be empty.", nameof(password));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] salt = RandomNumberGenerator.GetBytes(EncryptedFileHeader.SaltSizeInBytes);
+        byte[] masterKey = new byte[MasterKeySizeInBytes];
+        try
+        {
+            Rfc2898DeriveBytes.Pbkdf2(password.Span, salt, masterKey, PasswordIterations, HashAlgorithmName.SHA256);
+            await EncryptAsync(source, destination, plaintextLength, algorithm, keySizeInBytes, masterKey, salt, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(masterKey);
+        }
+    }
+
+    internal static Task EncryptAsync(
+        Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
+        ReadOnlyMemory<byte> masterKey, CancellationToken cancellationToken = default) =>
+        EncryptAsync(source, destination, plaintextLength, algorithm, keySizeInBytes, masterKey, salt: null, cancellationToken);
+
+    private static async Task EncryptAsync(
+        Stream source, Stream destination, long plaintextLength, FileEncryptionAlgorithm algorithm, int keySizeInBytes,
+        ReadOnlyMemory<byte> masterKey, byte[]? salt, CancellationToken cancellationToken)
     {
         ValidateStreams(source, destination);
         ValidateMasterKey(masterKey);
@@ -51,7 +81,7 @@ public static class StreamingFileCipher
         }
 
         byte[] iv = RandomNumberGenerator.GetBytes(blockSize);
-        byte[] salt = RandomNumberGenerator.GetBytes(EncryptedFileHeader.SaltSizeInBytes);
+        salt ??= RandomNumberGenerator.GetBytes(EncryptedFileHeader.SaltSizeInBytes);
         long ciphertextLength = checked(plaintextLength + (blockSize - plaintextLength % blockSize));
         var header = new EncryptedFileHeader(
             algorithm, FileEncryptionMode.Cbc, keySizeInBytes, salt, iv, ciphertextLength);

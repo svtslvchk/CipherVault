@@ -13,7 +13,8 @@ catch (ArgumentException)
 
 using (client)
 {
-    await new ConsoleApplication(client.Auth, client.Session).RunAsync();
+    var fileUpload = new ConsoleFileUpload(new EncryptedFileUpload(client.Files));
+    await new ConsoleApplication(client.Auth, client.Session, fileUpload).RunAsync();
 }
 
 return 0;

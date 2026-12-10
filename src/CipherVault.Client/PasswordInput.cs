@@ -6,6 +6,19 @@ internal static class PasswordInput
 
     internal static string? Read(string prompt)
     {
+        Span<char> characters = stackalloc char[MaximumLength];
+        try
+        {
+            return Read(prompt, characters) is int length ? new string(characters[..length]) : null;
+        }
+        finally
+        {
+            characters.Clear();
+        }
+    }
+
+    internal static int? Read(string prompt, Span<char> characters)
+    {
         if (Console.IsInputRedirected)
         {
             Console.WriteLine("Для скрытого ввода пароля нужен интерактивный терминал.");
@@ -13,7 +26,6 @@ internal static class PasswordInput
         }
 
         Console.Write(prompt);
-        Span<char> characters = stackalloc char[MaximumLength];
         int length = 0;
         int overflow = 0;
         try
@@ -29,7 +41,7 @@ internal static class PasswordInput
 
                 if (key.Key == ConsoleKey.Enter)
                 {
-                    return overflow == 0 ? new string(characters[..length]) : string.Empty;
+                    return overflow == 0 ? length : 0;
                 }
 
                 if (key.Key == ConsoleKey.Backspace)
@@ -58,7 +70,6 @@ internal static class PasswordInput
         }
         finally
         {
-            characters.Clear();
             Console.WriteLine();
         }
     }
