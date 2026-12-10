@@ -48,6 +48,14 @@ dotnet test
 
 ## Запуск сервера и база данных
 
+Перед запуском задайте `Jwt__SecretKey` в окружении сервера. Сервис ожидает Base64 от не менее чем 32 случайных байт. Для локального запуска в Bash сгенерируйте ключ в том же терминале.
+
+```bash
+export Jwt__SecretKey="$(openssl rand -base64 32)"
+```
+
+Сохраняйте один и тот же ключ для запусков, между которыми должны действовать уже выданные токены. Храните его вне репозитория. По умолчанию токены HS256 действуют 60 минут, издатель — `CipherVault`, получатель — `CipherVault.Client`.
+
 Из корня репозитория восстановите локальный инструмент EF Core, примените миграции и запустите сервер.
 
 ```bash
@@ -73,6 +81,24 @@ export FileStorage__RootPath='data/dev-storage'
 ```
 
 В PowerShell для тех же значений используйте `$env:ConnectionStrings__DefaultConnection` и `$env:FileStorage__RootPath`. Сервер включает проверку внешних ключей для соединений SQLite. Миграции применяются командой `dotnet ef database update`. Каталог хранилища создаётся при первом сохранении и должен находиться вне `wwwroot`. Сервис хранит переданные байты под собственным `StorageKey`, а виртуальный путь используется в метаданных.
+
+## Проверка аутентификации через API
+
+1. Отправьте `POST /api/auth/register` с JSON-полями `username` и `password`. При успешной регистрации сервер вернёт `201 Created`.
+2. Отправьте те же данные на `POST /api/auth/login` и возьмите `accessToken` из ответа `200 OK`.
+3. Отправьте `GET /api/auth/me` с заголовком `Authorization: Bearer <accessToken>`. В ответе `200 OK` будут поля `id`, `username` и `createdAt`. Без действительного токена или если учётная запись удалена, сервер вернёт `401 Unauthorized`.
+
+Пример для локального профиля `http` в Bash с `curl` и `jq`.
+
+```bash
+api=http://localhost:5015/api/auth
+credentials='{"username":"demo-user","password":"local-demo-password"}'
+curl --fail-with-body --json "$credentials" "$api/register"
+access_token=$(curl --fail-with-body --silent --show-error --json "$credentials" "$api/login" | jq -er '.accessToken')
+curl --fail-with-body -H "Authorization: Bearer $access_token" "$api/me"
+```
+
+Документ OpenAPI в режиме Development описывает схему Bearer для `GET /api/auth/me`. В клиенте OpenAPI с поддержкой аутентификации выберите Bearer и вставьте значение `accessToken`.
 
 ## Документация
 
