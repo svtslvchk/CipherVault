@@ -95,4 +95,10 @@ public sealed class AuthService(ApplicationDbContext db, IPasswordHasher passwor
         (string accessToken, int expiresIn) = tokenService.CreateToken(user.Id, user.Username);
         return new LoginResult(new LoginResponse(accessToken, "Bearer", expiresIn));
     }
+
+    public Task<CurrentUserResponse?> GetUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        db.Users.AsNoTracking()
+            .Where(user => user.Id == userId)
+            .Select(user => new CurrentUserResponse(user.Id, user.Username, user.CreatedAtUtc))
+            .SingleOrDefaultAsync(cancellationToken);
 }
