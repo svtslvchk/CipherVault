@@ -1,2 +1,3 @@
-﻿// See https://aka.ms/new-console-template for more information
-Console.WriteLine("Hello, World!");
+using CipherVault.Client;
+
+using var client = new CipherVaultClient(ClientOptions.FromEnvironment());
