@@ -3,17 +3,20 @@ using Microsoft.Extensions.Options;
 
 namespace CipherVault.Server.Services;
 
-public sealed class LocalFileStorage(IOptions<FileStorageOptions> options) : IFileStorage
+public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogger<LocalFileStorage> logger) : IFileStorage
 {
     private readonly string _rootPath = options.Value.RootPath;
 
-    public async Task<string> SaveAsync(Stream source, CancellationToken cancellationToken = default)
+    public Task<string> SaveAsync(Stream source, CancellationToken cancellationToken = default) =>
+        SaveAsync(source, Guid.NewGuid(), cancellationToken);
+
+    public async Task<string> SaveAsync(Stream source, Guid fileId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
 
         Directory.CreateDirectory(_rootPath);
-        string key = Guid.NewGuid().ToString("N");
+        string key = fileId.ToString("N");
         string destination = Path.Combine(_rootPath, key);
         string temporary = Path.Combine(_rootPath, $".upload-{key}.tmp");
         bool temporaryCreated = false;
@@ -33,12 +36,21 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options) : IFi
             temporaryCreated = false;
             return key;
         }
-        finally
+        catch
         {
             if (temporaryCreated)
             {
-                File.Delete(temporary);
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogError(exception, "Could not remove the partial upload for file {FileId}.", fileId);
+                }
             }
+
+            throw;
         }
     }
 

@@ -1,5 +1,6 @@
 using CipherVault.Server.Configuration;
 using CipherVault.Server.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace CipherVault.Tests.Server;
@@ -105,7 +106,7 @@ public sealed class LocalFileStorageTests : IDisposable
     public void Dispose() => _directory.Delete(recursive: true);
 
     private static LocalFileStorage CreateStorage(string root) =>
-        new(Options.Create(new FileStorageOptions { RootPath = root }));
+        new(Options.Create(new FileStorageOptions { RootPath = root }), NullLogger<LocalFileStorage>.Instance);
 
     private sealed class CallbackStream(Func<Stream, CancellationToken, Task> copy) : MemoryStream
     {

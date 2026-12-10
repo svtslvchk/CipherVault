@@ -72,6 +72,7 @@ dotnet run --project src/CipherVault.Server --launch-profile http
 |---|---|---|
 | `ConnectionStrings:DefaultConnection` | `Data Source=data/ciphervault.db` | `ConnectionStrings__DefaultConnection` |
 | `FileStorage:RootPath` | `data/storage/` | `FileStorage__RootPath` |
+| `FileStorage:MaxUploadBytes` | `104857600` (100 MiB) | `FileStorage__MaxUploadBytes` |
 
 В Bash переопределение можно задать перед применением миграций и запуском.
 
@@ -99,6 +100,17 @@ curl --fail-with-body -H "Authorization: Bearer $access_token" "$api/me"
 ```
 
 Документ OpenAPI в режиме Development описывает схему Bearer для `GET /api/auth/me`. В клиенте OpenAPI с поддержкой аутентификации выберите Bearer и вставьте значение `accessToken`.
+
+## Загрузка зашифрованного файла
+
+Передайте уже зашифрованный файл в поле `file`. Подставьте токен, полученный при входе.
+
+```bash
+curl --fail-with-body -H "Authorization: Bearer $access_token" \
+  -F 'file=@./report.cv' http://localhost:5015/api/files
+```
+
+При успешной загрузке сервер возвращает `201 Created` и метаданные файла. `GET /api/files` с тем же токеном включает новый файл в список. Для файлов с одинаковым отображаемым именем сервер выдаёт разные идентификаторы.
 
 ## Документация
 
