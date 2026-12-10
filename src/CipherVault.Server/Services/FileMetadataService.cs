@@ -16,6 +16,24 @@ public sealed class FileMetadataService(
             .Select(file => new FileMetadataResponse(file.Id, Path.GetFileName(file.VirtualPath), file.SizeBytes, file.CreatedAtUtc))
             .ToListAsync(cancellationToken);
 
+    internal async Task<(Stream Content, string Name)?> OpenDownloadAsync(
+        Guid ownerId, Guid fileId, CancellationToken cancellationToken)
+    {
+        var metadata = await db.StoredFiles.AsNoTracking()
+            .Where(file => file.Id == fileId && file.UserId == ownerId)
+            .Select(file => new { file.StorageKey, file.VirtualPath })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (metadata is null)
+        {
+            return null;
+        }
+
+        string name = Path.GetFileName(VirtualFilePath.Normalize(metadata.VirtualPath));
+        Stream content = await storage.OpenReadAsync(metadata.StorageKey, cancellationToken);
+        return (content, name);
+    }
+
     internal async Task<FileMetadataResponse> UploadAsync(
         Guid ownerId, string name, IFormFile file, CancellationToken cancellationToken)
     {

@@ -28,6 +28,36 @@ public sealed class FilesController(
         return Ok(await files.ListAsync(ownerId, cancellationToken));
     }
 
+    [HttpGet("{id:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<Stream>(StatusCodes.Status200OK, "application/octet-stream")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not Guid ownerId)
+        {
+            return Challenge();
+        }
+
+        try
+        {
+            var download = await files.OpenDownloadAsync(ownerId, id, cancellationToken);
+            if (download is not { } file)
+            {
+                return NotFound();
+            }
+
+            return File(file.Content, "application/octet-stream", file.Name);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception, "Could not open file {FileId} for download.", id);
+            return Problem(statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
     [HttpPost]
     [FileUploadRequest]
     [ProducesResponseType<FileMetadataResponse>(StatusCodes.Status201Created)]
@@ -65,7 +95,7 @@ public sealed class FilesController(
         try
         {
             FileMetadataResponse result = await files.UploadAsync(ownerId, name, file, cancellationToken);
-            return StatusCode(StatusCodes.Status201Created, result);
+            return CreatedAtAction(nameof(Download), new { id = result.Id }, result);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

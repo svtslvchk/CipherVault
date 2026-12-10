@@ -20,7 +20,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     public async Task Upload_PreservesBytesAndPersistsMetadataWithServerGeneratedId()
     {
         byte[] ciphertext = [0x00, 0xFE, 0x1B, 0x70];
-        using HttpClient client = await CreateAuthorizedClientAsync();
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using var form = CreateForm(ciphertext, "résumé.cv");
         using HttpResponseMessage response = await client.PostAsync("/api/files", form);
         FileMetadataResponse uploaded = await ReadCreatedAsync(response);
@@ -43,12 +43,22 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
 
         FileMetadataResponse[]? listed = await client.GetFromJsonAsync<FileMetadataResponse[]>("/api/files");
         Assert.Contains(uploaded, Assert.IsType<FileMetadataResponse[]>(listed));
+
+        Uri location = Assert.IsType<Uri>(response.Headers.Location);
+        Assert.Equal($"/api/files/{uploaded.Id:D}", location.AbsolutePath);
+        using HttpResponseMessage download = await client.GetAsync(location, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.Equal("application/octet-stream", download.Content.Headers.ContentType?.MediaType);
+        ContentDispositionHeaderValue disposition = Assert.IsType<ContentDispositionHeaderValue>(download.Content.Headers.ContentDisposition);
+        Assert.Equal("attachment", disposition.DispositionType);
+        Assert.Equal(uploaded.Name, disposition.FileNameStar);
+        Assert.Equal(ciphertext, await download.Content.ReadAsByteArrayAsync());
     }
 
     [Fact]
     public async Task Upload_SavesFilesWithIdenticalDisplayNamesSeparately()
     {
-        using HttpClient client = await CreateAuthorizedClientAsync();
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using var firstForm = CreateForm([0xA1], "duplicate.cv");
         using var secondForm = CreateForm([0xB2], "duplicate.cv");
         using HttpResponseMessage firstResponse = await client.PostAsync("/api/files", firstForm);
@@ -71,7 +81,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     [InlineData("truncated-form")]
     public async Task Upload_RejectsInvalidRequest(string scenario)
     {
-        using HttpClient client = await CreateAuthorizedClientAsync();
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using HttpContent content = scenario switch
         {
             "empty" => CreateForm([], "empty.cv"),
@@ -95,7 +105,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     [Fact]
     public async Task Upload_EnforcesConfiguredFileAndRequestLimits()
     {
-        using HttpClient client = await CreateAuthorizedClientAsync();
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using var allowed = CreateForm(new byte[FileUploadApiFactory.MaxUploadBytes], "allowed.cv");
         using HttpResponseMessage accepted = await client.PostAsync("/api/files", allowed);
         Assert.Equal(FileUploadApiFactory.MaxUploadBytes, (await ReadCreatedAsync(accepted)).SizeBytes);
@@ -123,7 +133,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
             """);
         string[] before = factory.StoredNames();
         int recordsBefore = await db.StoredFiles.CountAsync();
-        using HttpClient client = await CreateAuthorizedClientAsync();
+        using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using var form = CreateForm([0xC3], "reject.cv");
 
         using HttpResponseMessage response = await client.PostAsync("/api/files", form);
@@ -160,17 +170,6 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         Assert.True(upload.GetProperty("security")[0].TryGetProperty("Bearer", out _));
     }
 
-    private async Task<HttpClient> CreateAuthorizedClientAsync()
-    {
-        await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        User user = await db.Users.SingleAsync(user => user.Username == AuthApiFactory.TokenUsername);
-        var tokens = scope.ServiceProvider.GetRequiredService<IJwtTokenService>();
-        HttpClient client = factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateToken(user.Id, user.Username).AccessToken);
-        return client;
-    }
-
     private static MultipartFormDataContent CreateForm(byte[] bytes, string name, string field = "file")
     {
         var form = new MultipartFormDataContent();
@@ -195,6 +194,17 @@ public sealed class FileUploadApiFactory : AuthApiFactory
     internal string StoragePath => _storage.FullName;
 
     internal string[] StoredNames() => Directory.EnumerateFiles(StoragePath).Order(StringComparer.Ordinal).ToArray();
+
+    internal async Task<HttpClient> CreateAuthorizedClientAsync()
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        User user = await db.Users.SingleAsync(user => user.Username == TokenUsername);
+        var tokens = scope.ServiceProvider.GetRequiredService<IJwtTokenService>();
+        HttpClient client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateToken(user.Id, user.Username).AccessToken);
+        return client;
+    }
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
