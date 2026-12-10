@@ -485,3 +485,23 @@ $RECYCLE.BIN/
 
 /AGENTS.md
 /docs/tasks/
+
+# CipherVault local data and configuration
+/data/
+/src/CipherVault.Server/[Dd]ata/*
+!/src/CipherVault.Server/Data/.gitkeep
+!/src/CipherVault.Server/Data/*.cs
+!/src/CipherVault.Server/Data/Migrations/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.*.Local.json
+secrets.json
