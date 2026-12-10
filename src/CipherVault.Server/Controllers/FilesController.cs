@@ -103,4 +103,27 @@ public sealed class FilesController(
             return Problem(statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not Guid ownerId)
+        {
+            return Challenge();
+        }
+
+        try
+        {
+            return await files.DeleteAsync(ownerId, id, cancellationToken) ? NoContent() : NotFound();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception, "Could not delete file {FileId}.", id);
+            return Problem(statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
 }

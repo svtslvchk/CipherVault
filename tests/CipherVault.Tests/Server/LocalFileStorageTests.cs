@@ -101,6 +101,9 @@ public sealed class LocalFileStorageTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => storage.ExistsAsync(key));
         await Assert.ThrowsAsync<ArgumentException>(() => storage.OpenReadAsync(key));
         await Assert.ThrowsAsync<ArgumentException>(() => storage.DeleteAsync(key));
+        Assert.Throws<ArgumentException>(() => storage.StageDeletion(key));
+        Assert.Throws<ArgumentException>(() => storage.RestoreStagedDeletion(key));
+        Assert.Throws<ArgumentException>(() => storage.CompleteStagedDeletion(key));
     }
 
     public void Dispose() => _directory.Delete(recursive: true);

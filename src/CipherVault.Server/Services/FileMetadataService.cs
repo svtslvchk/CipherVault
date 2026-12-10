@@ -1,3 +1,4 @@
+using System.Data;
 using CipherVault.Contracts.Files;
 using CipherVault.Server.Data;
 using CipherVault.Server.Models;
@@ -73,5 +74,61 @@ public sealed class FileMetadataService(
         }
 
         return new FileMetadataResponse(id, name, file.Length, uploadedAt);
+    }
+
+    internal async Task<bool> DeleteAsync(Guid ownerId, Guid fileId, CancellationToken cancellationToken)
+    {
+        // SQLite takes the write lock before the lookup, so another delete observes the committed result.
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        StoredFile? file = await db.StoredFiles.SingleOrDefaultAsync(
+            stored => stored.Id == fileId && stored.UserId == ownerId, cancellationToken);
+        if (file is null)
+        {
+            return false;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        bool staged = storage.StageDeletion(file.StorageKey);
+        if (!staged)
+        {
+            logger.LogWarning("File {FileId} is missing from storage. Removing its metadata.", fileId);
+        }
+
+        try
+        {
+            db.StoredFiles.Remove(file);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            if (staged)
+            {
+                try
+                {
+                    storage.RestoreStagedDeletion(file.StorageKey);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Could not restore file {FileId} after its metadata could not be deleted.", fileId);
+                }
+            }
+
+            throw;
+        }
+
+        if (staged)
+        {
+            try
+            {
+                storage.CompleteStagedDeletion(file.StorageKey);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Could not remove the staged file {FileId} after deleting its metadata.", fileId);
+            }
+        }
+
+        return true;
     }
 }

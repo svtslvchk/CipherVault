@@ -5,6 +5,7 @@ namespace CipherVault.Server.Services;
 
 public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogger<LocalFileStorage> logger) : IFileStorage
 {
+    private const string PendingDeletionDirectory = ".pending-deletion";
     private readonly string _rootPath = options.Value.RootPath;
 
     public Task<string> SaveAsync(Stream source, CancellationToken cancellationToken = default) =>
@@ -86,6 +87,57 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
         return Task.FromResult(IsRegularFile(GetPath(storageKey)));
     }
 
+    public bool StageDeletion(string storageKey)
+    {
+        string original = GetPath(storageKey);
+        if (!RequireRegularFileIfPresent(original))
+        {
+            return false;
+        }
+
+        string pending = GetPendingDeletionPath(original, createDirectory: true);
+        File.Move(original, pending, overwrite: false);
+        return true;
+    }
+
+    public void RestoreStagedDeletion(string storageKey)
+    {
+        string original = GetPath(storageKey);
+        string pending = GetPendingDeletionPath(original);
+        if (!RequireRegularFileIfPresent(pending))
+        {
+            throw new FileNotFoundException("The staged file was not found.");
+        }
+
+        File.Move(pending, original, overwrite: false);
+    }
+
+    public void CompleteStagedDeletion(string storageKey)
+    {
+        string pending = GetPendingDeletionPath(GetPath(storageKey));
+        if (RequireRegularFileIfPresent(pending))
+        {
+            File.Delete(pending);
+        }
+    }
+
+    private string GetPendingDeletionPath(string original, bool createDirectory = false)
+    {
+        string directory = Path.Combine(_rootPath, PendingDeletionDirectory);
+        if (createDirectory)
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        const FileAttributes directoryFlags = FileAttributes.Directory | FileAttributes.ReparsePoint;
+        if ((File.GetAttributes(directory) & directoryFlags) != FileAttributes.Directory)
+        {
+            throw new IOException("The pending deletion path must be a regular directory.");
+        }
+
+        return Path.Combine(directory, Path.GetFileName(original));
+    }
+
     private string GetPath(string storageKey)
     {
         if (!Guid.TryParseExact(storageKey, "N", out Guid id) || storageKey != id.ToString("N"))
@@ -96,15 +148,33 @@ public sealed class LocalFileStorage(IOptions<FileStorageOptions> options, ILogg
         return Path.Combine(_rootPath, storageKey);
     }
 
-    private static bool IsRegularFile(string path)
+    private static bool IsRegularFile(string path) =>
+        GetAttributesIfPresent(path) is { } attributes && (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+
+    private static bool RequireRegularFileIfPresent(string path)
+    {
+        if (GetAttributesIfPresent(path) is not { } attributes)
+        {
+            return false;
+        }
+
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+        {
+            throw new IOException("The storage entry must be a regular file.");
+        }
+
+        return true;
+    }
+
+    private static FileAttributes? GetAttributesIfPresent(string path)
     {
         try
         {
-            return (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+            return File.GetAttributes(path);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
-            return false;
+            return null;
         }
     }
 }

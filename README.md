@@ -119,6 +119,8 @@ curl --fail-with-body -H "Authorization: Bearer $access_token" \
   -o downloaded.cv 'http://localhost:5015/api/files/<id>'
 ```
 
+Чтобы удалить файл и его метаданные, отправьте `DELETE` по тому же адресу с токеном владельца. При успешном удалении сервер вернёт `204 No Content`.
+
 ## Документация
 
 - `docs/theory` — математическая теория.
