@@ -7,21 +7,27 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CipherVault.Server.Services;
 
-public sealed class AuthService(ApplicationDbContext db, IPasswordHasher passwordHasher) : IAuthService
+public sealed class AuthService(ApplicationDbContext db, IPasswordHasher passwordHasher, IJwtTokenService tokenService) : IAuthService
 {
     private const int SqliteUniqueConstraint = 2067;
+    private const int MinimumPasswordLength = 15;
+    private const int MaximumPasswordLength = 128;
+    private const string UsernameLengthError = "Username must contain 3 to 50 characters after normalization.";
+    private const string PasswordLengthError = "Password must contain 15 to 128 characters.";
+    private const string MissingUserPasswordHash =
+        "pbkdf2-sha256$600000$AAECAwQFBgcICQoLDA0ODw==$t+a3av/ThU3O5pbgvQaZqHwbpLptrDgbkK9LG7GPoto=";
 
     public async Task<RegistrationResult> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!UsernameNormalizer.TryNormalize(request.Username, out string? username))
         {
-            return RegistrationResult.Invalid(nameof(request.Username), "Username must contain 3 to 50 characters after normalization.");
+            return RegistrationResult.Invalid(nameof(request.Username), UsernameLengthError);
         }
 
-        if (request.Password is not { Length: >= 15 and <= 128 } password)
+        if (request.Password is not { Length: >= MinimumPasswordLength and <= MaximumPasswordLength } password)
         {
-            return RegistrationResult.Invalid(nameof(request.Password), "Password must contain 15 to 128 characters.");
+            return RegistrationResult.Invalid(nameof(request.Password), PasswordLengthError);
         }
 
         if (await db.Users.AnyAsync(user => user.Username == username, cancellationToken))
@@ -63,5 +69,30 @@ public sealed class AuthService(ApplicationDbContext db, IPasswordHasher passwor
         }
 
         return new RegistrationResult(new RegisterResponse(user.Id, user.Username, user.CreatedAtUtc));
+    }
+
+    public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!UsernameNormalizer.TryNormalize(request.Username, out string? username))
+        {
+            return LoginResult.Invalid(nameof(request.Username), UsernameLengthError);
+        }
+
+        if (request.Password is not { Length: >= MinimumPasswordLength and <= MaximumPasswordLength } password)
+        {
+            return LoginResult.Invalid(nameof(request.Password), PasswordLengthError);
+        }
+
+        User? user = await db.Users.AsNoTracking().SingleOrDefaultAsync(
+            user => user.Username == username, cancellationToken);
+        bool verified = passwordHasher.VerifyPassword(password, user?.PasswordHash ?? MissingUserPasswordHash);
+        if (!verified || user is null)
+        {
+            return LoginResult.Unauthorized;
+        }
+
+        (string accessToken, int expiresIn) = tokenService.CreateToken(user.Id, user.Username);
+        return new LoginResult(new LoginResponse(accessToken, "Bearer", expiresIn));
     }
 }

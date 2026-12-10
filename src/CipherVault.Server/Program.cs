@@ -26,6 +26,17 @@ builder.Services.AddOptions<FileStorageOptions>()
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddOptions<JwtOptions>()
+    .BindConfiguration(JwtOptions.SectionName)
+    .Validate(options => JwtOptions.HasValidSecretKey(options.SecretKey),
+        "Jwt:SecretKey must be Base64 and decode to at least 32 bytes.")
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Issuer) && !string.IsNullOrWhiteSpace(options.Audience),
+        "Jwt:Issuer and Jwt:Audience are required.")
+    .Validate(options => options.ExpirationMinutes is > 0 and <= int.MaxValue / 60,
+        "Jwt:ExpirationMinutes must be positive and fit in seconds.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 
 var app = builder.Build();
 

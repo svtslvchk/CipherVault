@@ -18,7 +18,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
     {
         await using var db = CreateContext();
         var hasher = new PasswordHasher();
-        IAuthService service = new AuthService(db, hasher);
+        IAuthService service = new AuthService(db, hasher, new TestTokenService());
 
         RegistrationResult result = await service.RegisterAsync(new RegisterRequest
         {
@@ -50,7 +50,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
     {
         await using var db = CreateContext();
         var hasher = new TestPasswordHasher();
-        IAuthService service = new AuthService(db, hasher);
+        IAuthService service = new AuthService(db, hasher, new TestTokenService());
 
         RegistrationResult first = await service.RegisterAsync(new RegisterRequest { Username = "  Cafe\u0301 ", Password = Password });
         RegistrationResult second = await service.RegisterAsync(new RegisterRequest { Username = "Caf\u00E9", Password = Password });
@@ -67,7 +67,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
     {
         await using var db = CreateContext();
         var hasher = new TestPasswordHasher();
-        IAuthService service = new AuthService(db, hasher);
+        IAuthService service = new AuthService(db, hasher, new TestTokenService());
         (string? Username, string? Password, string Field)[] cases =
         [
             ("   ", Password, "Username"),
@@ -111,7 +111,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
             });
             competing.SaveChanges();
         });
-        IAuthService service = new AuthService(db, hasher);
+        IAuthService service = new AuthService(db, hasher, new TestTokenService());
 
         RegistrationResult result = await service.RegisterAsync(new RegisterRequest { Username = "alice", Password = Password });
 
@@ -120,6 +120,63 @@ public sealed class AuthServiceTests : IAsyncLifetime
         Assert.Equal(1, hasher.Calls);
         Assert.Empty(db.ChangeTracker.Entries<User>());
         Assert.Equal(winner, (await db.Users.SingleAsync()).Id);
+    }
+
+    [Fact]
+    public async Task LoginAsync_VerifiesTheOriginalPasswordAndUsesTheNormalizedUsername()
+    {
+        await using var db = CreateContext();
+        var tokens = new TestTokenService();
+        IAuthService service = new AuthService(db, new PasswordHasher(), tokens);
+        RegistrationResult registration = await service.RegisterAsync(new RegisterRequest
+        {
+            Username = "Cafe\u0301",
+            Password = Password
+        });
+
+        LoginResult login = await service.LoginAsync(new LoginRequest { Username = "  Caf\u00E9  ", Password = Password });
+
+        LoginResponse response = Assert.IsType<LoginResponse>(login.Response);
+        Assert.Null(login.ValidationError);
+        Assert.Equal(new LoginResponse("fixture-token", "Bearer", 3600), response);
+        Assert.Equal((registration.Response!.Id, "Caf\u00E9"), Assert.Single(tokens.Requests));
+    }
+
+    [Fact]
+    public async Task LoginAsync_ChecksOneHashAndReturnsTheSameFailureForMissingAndExistingUsers()
+    {
+        await using var db = CreateContext();
+        var hasher = new TestPasswordHasher();
+        var tokens = new TestTokenService();
+        IAuthService service = new AuthService(db, hasher, tokens);
+        await service.RegisterAsync(new RegisterRequest { Username = "alice", Password = Password });
+
+        LoginResult wrong = await service.LoginAsync(new LoginRequest { Username = "alice", Password = Password + "!" });
+        LoginResult missing = await service.LoginAsync(new LoginRequest { Username = "other", Password = Password + "!" });
+
+        Assert.Equal(wrong, missing);
+        Assert.Null(wrong.Response);
+        Assert.Null(wrong.ValidationError);
+        Assert.Equal(2, hasher.CheckedHashes.Count);
+        Assert.Equal("fixture-hash", hasher.CheckedHashes[0]);
+        Assert.StartsWith("pbkdf2-sha256$600000$", hasher.CheckedHashes[1]);
+        Assert.Empty(tokens.Requests);
+    }
+
+    [Fact]
+    public async Task LoginAsync_RejectsInvalidInputBeforeCheckingCredentials()
+    {
+        await using var db = CreateContext();
+        var hasher = new TestPasswordHasher();
+        var tokens = new TestTokenService();
+        IAuthService service = new AuthService(db, hasher, tokens);
+
+        LoginResult invalid = await service.LoginAsync(new LoginRequest { Username = "alice", Password = "short" });
+
+        Assert.Null(invalid.Response);
+        Assert.Equal("Password", invalid.ValidationError?.Field);
+        Assert.Empty(hasher.CheckedHashes);
+        Assert.Empty(tokens.Requests);
     }
 
     public async Task InitializeAsync()
@@ -137,6 +194,7 @@ public sealed class AuthServiceTests : IAsyncLifetime
     private sealed class TestPasswordHasher(Action? onHash = null) : IPasswordHasher
     {
         public int Calls { get; private set; }
+        public List<string?> CheckedHashes { get; } = [];
 
         public string HashPassword(string password)
         {
@@ -145,6 +203,21 @@ public sealed class AuthServiceTests : IAsyncLifetime
             return "fixture-hash";
         }
 
-        public bool VerifyPassword(string password, string? passwordHash) => throw new NotSupportedException();
+        public bool VerifyPassword(string password, string? passwordHash)
+        {
+            CheckedHashes.Add(passwordHash);
+            return false;
+        }
+    }
+
+    private sealed class TestTokenService : IJwtTokenService
+    {
+        public List<(Guid Id, string Username)> Requests { get; } = [];
+
+        public (string AccessToken, int ExpiresIn) CreateToken(Guid userId, string username)
+        {
+            Requests.Add((userId, username));
+            return ("fixture-token", 3600);
+        }
     }
 }
