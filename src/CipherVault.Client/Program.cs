@@ -1,3 +1,19 @@
 using CipherVault.Client;
 
-using var client = new CipherVaultClient(ClientOptions.FromEnvironment());
+CipherVaultClient client;
+try
+{
+    client = new CipherVaultClient(ClientOptions.FromEnvironment());
+}
+catch (ArgumentException)
+{
+    Console.Error.WriteLine("Проверьте адрес сервера и тайм-аут в настройках клиента.");
+    return 1;
+}
+
+using (client)
+{
+    await new ConsoleApplication(client.Auth, client.Session).RunAsync();
+}
+
+return 0;
