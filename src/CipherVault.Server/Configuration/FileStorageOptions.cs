@@ -3,8 +3,13 @@ namespace CipherVault.Server.Configuration;
 public sealed class FileStorageOptions
 {
     public const string SectionName = "FileStorage";
+    private const long MultipartOverheadBytes = 64 * 1024;
 
     public string RootPath { get; set; } = string.Empty;
+    public long MaxUploadBytes { get; set; } = 100 * 1024 * 1024;
+
+    internal bool HasValidUploadLimit => MaxUploadBytes is > 0 and <= long.MaxValue - MultipartOverheadBytes;
+    internal long MaxUploadRequestBytes => MaxUploadBytes + MultipartOverheadBytes;
 
     internal static string ResolveRootPath(string rootPath, IWebHostEnvironment environment)
     {

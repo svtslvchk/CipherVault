@@ -1,8 +1,11 @@
 using CipherVault.Server.Configuration;
+using CipherVault.Server.Controllers;
 using CipherVault.Server.Data;
 using CipherVault.Server.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
@@ -10,6 +13,8 @@ using Microsoft.OpenApi;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
+builder.Services.Configure<ApiBehaviorOptions>(options => options.SuppressConsumesConstraintForFormFileParameters = true);
 builder.Services.AddHealthChecks();
 builder.Services.AddOpenApi(options =>
 {
@@ -54,8 +59,13 @@ builder.Services.AddOptions<FileStorageOptions>()
         }
     })
     .Validate(options => !string.IsNullOrWhiteSpace(options.RootPath), "FileStorage:RootPath is required.")
+    .Validate(options => options.HasValidUploadLimit, "FileStorage:MaxUploadBytes is out of range.")
     .ValidateOnStart();
+builder.Services.AddOptions<FormOptions>().Configure<IOptions<FileStorageOptions>>((form, storage) =>
+    form.MultipartBodyLengthLimit = storage.Value.MaxUploadRequestBytes);
+builder.Services.AddScoped<FileUploadRequestFilter>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+builder.Services.AddScoped<FileMetadataService>();
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddOptions<JwtOptions>()
@@ -83,7 +93,20 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api/files"), filesApi =>
+{
+    filesApi.UseExceptionHandler(new ExceptionHandlerOptions
+    {
+        ExceptionHandler = WriteFileProblemAsync,
+        SuppressDiagnosticsCallback = static _ => false
+    });
+    filesApi.UseStatusCodePages(context => WriteFileProblemAsync(context.HttpContext));
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+static Task WriteFileProblemAsync(HttpContext context) =>
+    Results.Problem(statusCode: context.Response.StatusCode).ExecuteAsync(context);

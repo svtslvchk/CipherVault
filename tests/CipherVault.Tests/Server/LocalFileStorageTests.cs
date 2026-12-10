@@ -1,5 +1,6 @@
 using CipherVault.Server.Configuration;
 using CipherVault.Server.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace CipherVault.Tests.Server;
@@ -100,16 +101,76 @@ public sealed class LocalFileStorageTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => storage.ExistsAsync(key));
         await Assert.ThrowsAsync<ArgumentException>(() => storage.OpenReadAsync(key));
         await Assert.ThrowsAsync<ArgumentException>(() => storage.DeleteAsync(key));
+        Assert.Throws<ArgumentException>(() => storage.StageDeletion(key));
+        Assert.Throws<ArgumentException>(() => storage.RestoreStagedDeletion(key));
+        Assert.Throws<ArgumentException>(() => storage.CompleteStagedDeletion(key));
+    }
+
+    [UnixSymlinkFact]
+    public async Task StorageRejectsDirectoryLinkIntroducedAfterInitialization()
+    {
+        string storagePath = Path.Combine(_directory.FullName, "storage");
+        IFileStorage storage = CreateStorage(storagePath);
+        string outside = _directory.CreateSubdirectory("outside").FullName;
+        Directory.CreateSymbolicLink(storagePath, outside);
+        Guid id = Guid.NewGuid();
+        string key = id.ToString("N");
+        byte[] expected = [0x58, 0xC2];
+        string sentinel = Path.Combine(outside, key);
+        await File.WriteAllBytesAsync(sentinel, expected);
+
+        using var source = new MemoryStream([0xA1]);
+        await Assert.ThrowsAsync<IOException>(() => storage.SaveAsync(source));
+        await Assert.ThrowsAsync<IOException>(() => storage.OpenReadAsync(key));
+        await Assert.ThrowsAsync<IOException>(() => storage.DeleteAsync(key));
+        Assert.Throws<IOException>(() => storage.StageDeletion(key));
+        Assert.Equal(expected, await File.ReadAllBytesAsync(sentinel));
+        Assert.Single(Directory.EnumerateFiles(outside));
+    }
+
+    [UnixSymlinkFact]
+    public async Task StorageRejectsLinkedFileAndLinkedPendingDeletionDirectory()
+    {
+        string root = _directory.CreateSubdirectory("storage").FullName;
+        string outside = _directory.CreateSubdirectory("outside").FullName;
+        IFileStorage storage = CreateStorage(root);
+        byte[] expected = [0x58, 0xC2];
+        string sentinel = Path.Combine(outside, "sentinel");
+        await File.WriteAllBytesAsync(sentinel, expected);
+        string linkKey = Guid.NewGuid().ToString("N");
+        File.CreateSymbolicLink(Path.Combine(root, linkKey), sentinel);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => storage.OpenReadAsync(linkKey));
+        Assert.Throws<IOException>(() => storage.StageDeletion(linkKey));
+
+        using var source = new MemoryStream([0xA1]);
+        string stored = await storage.SaveAsync(source);
+        Directory.CreateSymbolicLink(Path.Combine(root, ".pending-deletion"), outside);
+        Assert.Throws<IOException>(() => storage.StageDeletion(stored));
+        Assert.True(await storage.ExistsAsync(stored));
+        Assert.Equal(expected, await File.ReadAllBytesAsync(sentinel));
+        Assert.Single(Directory.EnumerateFiles(outside));
     }
 
     public void Dispose() => _directory.Delete(recursive: true);
 
     private static LocalFileStorage CreateStorage(string root) =>
-        new(Options.Create(new FileStorageOptions { RootPath = root }));
+        new(Options.Create(new FileStorageOptions { RootPath = root }), NullLogger<LocalFileStorage>.Instance);
 
     private sealed class CallbackStream(Func<Stream, CancellationToken, Task> copy) : MemoryStream
     {
         public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) =>
             copy(destination, cancellationToken);
+    }
+
+    private sealed class UnixSymlinkFactAttribute : FactAttribute
+    {
+        public UnixSymlinkFactAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Skip = "Creating symbolic links on Windows can require additional privileges.";
+            }
+        }
     }
 }

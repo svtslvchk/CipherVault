@@ -209,7 +209,7 @@ public sealed class AuthApiTests(AuthApiFactory factory) : IClassFixture<AuthApi
     }
 }
 
-public sealed class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifetime
+public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifetime
 {
     internal const string TokenUsername = "token-owner";
     private const string Issuer = "CipherVault";
