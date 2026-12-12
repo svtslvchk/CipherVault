@@ -235,7 +235,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     }
 }
 
-public sealed class FileUploadApiFactory : AuthApiFactory
+public class FileUploadApiFactory : AuthApiFactory
 {
     internal const int MaxUploadBytes = 1024;
 

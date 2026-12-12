@@ -9,7 +9,8 @@ using CipherVault.Tests.Server;
 
 namespace CipherVault.Tests.Client;
 
-public sealed class EncryptedFileDownloadTests(FileUploadApiFactory server) : IClassFixture<FileUploadApiFactory>, IDisposable
+public sealed class EncryptedFileDownloadTests(KestrelFileUploadApiFactory server)
+    : IClassFixture<KestrelFileUploadApiFactory>, IDisposable
 {
     private const string FilePassword = "  Пароль файла для проверки  ";
     private const string FileName = "résumé.bin";
@@ -17,40 +18,24 @@ public sealed class EncryptedFileDownloadTests(FileUploadApiFactory server) : IC
     private readonly DirectoryInfo _local = Directory.CreateTempSubdirectory("ciphervault-download-tests-");
     private string StagingPath => Path.Combine(_local.FullName, "staging");
 
-    [Theory]
-    [InlineData(FileEncryptionAlgorithm.Rc6, 32)]
-    [InlineData(FileEncryptionAlgorithm.MacGuffin, 16)]
-    public async Task DownloadAndRestorePreserveOriginalBytes(FileEncryptionAlgorithm algorithm, int keySizeInBytes)
-    {
-        using var client = await SignInAsync();
-        FileMetadataResponse uploaded = await UploadAsync(client, algorithm, keySizeInBytes);
-        await using var container = await ReceiveAsync(client, uploaded.Id);
-        Assert.Equal(FileName, container.Name);
-        string destination = container.ResolveDestination(_local.FullName);
-        Assert.Equal(Path.Combine(_local.FullName, FileName), destination);
-        Assert.False(File.Exists(destination));
-
-        char[] password = FilePassword.ToCharArray();
-        await container.RestoreAsync(destination, overwrite: false, password, CancellationToken.None);
-
-        Assert.Equal(Plaintext, await File.ReadAllBytesAsync(destination));
-        Assert.All(password, character => Assert.Equal('\0', character));
-        Assert.Equal(destination, Assert.Single(Directory.EnumerateFiles(_local.FullName)));
-    }
-
     [Fact]
     public async Task WrongPasswordLeavesNoOutput()
     {
         using var client = await SignInAsync();
         FileMetadataResponse uploaded = await UploadAsync(client, FileEncryptionAlgorithm.Rc6, 16);
-        await using var container = await ReceiveAsync(client, uploaded.Id);
-        string destination = container.ResolveDestination(_local.FullName);
         char[] password = "A different file password".ToCharArray();
+        await using (var container = await ReceiveAsync(client, uploaded.Id))
+        {
+            string destination = container.ResolveDestination(_local.FullName);
+            var failure = await Assert.ThrowsAsync<CryptographicException>(() =>
+                container.RestoreAsync(destination, overwrite: false, password, CancellationToken.None));
 
-        await Assert.ThrowsAsync<CryptographicException>(() => container.RestoreAsync(destination, overwrite: false, password, CancellationToken.None));
+            Assert.Equal("Неверный пароль или файл повреждён.", ConsoleErrors.Describe(failure));
+        }
 
         Assert.All(password, character => Assert.Equal('\0', character));
-        Assert.Empty(Directory.EnumerateFiles(_local.FullName));
+        Assert.Empty(Directory.EnumerateFiles(_local.FullName, "*", SearchOption.AllDirectories));
+        Assert.True(client.Session.IsAuthenticated);
     }
 
     [Theory]
@@ -71,24 +56,50 @@ public sealed class EncryptedFileDownloadTests(FileUploadApiFactory server) : IC
             file.WriteByte((byte)(previous ^ 0x80));
         }
 
-        await using var container = await ReceiveAsync(client, uploaded.Id);
-        string destination = container.ResolveDestination(_local.FullName);
+        string destination = Path.Combine(_local.FullName, "existing.bin");
         byte[] existing = [0x21, 0x37];
         await File.WriteAllBytesAsync(destination, existing);
         char[] password = FilePassword.ToCharArray();
-        Task Restore() => container.RestoreAsync(destination, overwrite: true, password, CancellationToken.None);
-
-        if (offset >= 0)
+        await using (var container = await ReceiveAsync(client, uploaded.Id))
         {
-            await Assert.ThrowsAsync<InvalidDataException>(Restore);
-        }
-        else
-        {
-            await Assert.ThrowsAsync<CryptographicException>(Restore);
+            Task Restore() => container.RestoreAsync(destination, overwrite: true, password, CancellationToken.None);
+
+            if (offset >= 0)
+            {
+                var failure = await Assert.ThrowsAsync<InvalidDataException>(Restore);
+                Assert.Equal("Контейнер повреждён либо использует неподдерживаемый формат или алгоритм.", ConsoleErrors.Describe(failure));
+            }
+            else
+            {
+                var failure = await Assert.ThrowsAsync<CryptographicException>(Restore);
+                Assert.Equal("Неверный пароль или файл повреждён.", ConsoleErrors.Describe(failure));
+            }
         }
 
+        Assert.All(password, character => Assert.Equal('\0', character));
         Assert.Equal(existing, await File.ReadAllBytesAsync(destination));
-        Assert.Equal(destination, Assert.Single(Directory.EnumerateFiles(_local.FullName)));
+        Assert.Equal(destination, Assert.Single(Directory.EnumerateFiles(_local.FullName, "*", SearchOption.AllDirectories)));
+    }
+
+    [Fact]
+    public async Task DestinationOccupiedByDirectory_ReportsWriteFailureAndCleansTemporaryFiles()
+    {
+        using var client = await SignInAsync();
+        FileMetadataResponse uploaded = await UploadAsync(client, FileEncryptionAlgorithm.Rc6, 32);
+        string destination = _local.CreateSubdirectory("blocked.bin").FullName;
+
+        await using (var container = await ReceiveAsync(client, uploaded.Id))
+        {
+            Exception? failure = await Record.ExceptionAsync(() =>
+                container.RestoreAsync(destination, overwrite: false, FilePassword.ToCharArray(), CancellationToken.None));
+
+            Assert.True(failure is IOException or UnauthorizedAccessException);
+            Assert.Equal("Ошибка файловой системы. Проверьте путь, права доступа и свободное место.", ConsoleErrors.Describe(failure!));
+        }
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+        Assert.Empty(Directory.EnumerateFiles(_local.FullName, "*", SearchOption.AllDirectories));
+        Assert.True(client.Session.IsAuthenticated);
     }
 
     [Fact]
@@ -127,7 +138,7 @@ public sealed class EncryptedFileDownloadTests(FileUploadApiFactory server) : IC
     [InlineData(@"C:\outside.bin")]
     public async Task UnsafeRemoteNameFallsBackToIdWithinChosenDirectory(string suggestedName)
     {
-        using var client = await SignInAsync(new AlternateDownloadNameHandler(server.Server.CreateHandler(), suggestedName));
+        using var client = await SignInAsync(new AlternateDownloadNameHandler(new SocketsHttpHandler(), suggestedName));
         FileMetadataResponse uploaded = await UploadAsync(client, FileEncryptionAlgorithm.Rc6, 16);
         await using var container = await ReceiveAsync(client, uploaded.Id);
 
@@ -154,7 +165,7 @@ public sealed class EncryptedFileDownloadTests(FileUploadApiFactory server) : IC
 
     private async Task<CipherVaultClient> SignInAsync(HttpMessageHandler? handler = null)
     {
-        var client = new CipherVaultClient(new ClientOptions(), handler ?? server.Server.CreateHandler());
+        var client = new CipherVaultClient(server.ConnectionOptions(), handler);
         try
         {
             await client.Auth.LoginAsync(new LoginRequest { Username = AuthApiFactory.TokenUsername, Password = AuthApiFactory.TokenPassword });

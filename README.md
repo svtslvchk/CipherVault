@@ -188,3 +188,4 @@ dotnet run --project src/CipherVault.Client
 - `docs/report` — материалы пояснительной записки.
 - [Формат зашифрованного файла и файловый сервис](docs/architecture/encrypted-file-format.md).
 - [Схема базы данных SQLite](docs/architecture/sqlite-schema.md).
+- [Чек-лист сквозной проверки сервера и консольного клиента](docs/end-to-end-checklist.md).
