@@ -13,6 +13,7 @@ namespace CipherVault.Tests.Server;
 public sealed class FilesApiSecurityTests(FileUploadApiFactory factory) : IClassFixture<FileUploadApiFactory>
 {
     private static readonly byte[] Ciphertext = [0x00, 0xC6, 0x8B, 0xF5];
+    private static readonly byte[] OtherCiphertext = [0x12, 0x34, 0x56];
 
     [Theory]
     [InlineData(null)]
@@ -70,34 +71,47 @@ public sealed class FilesApiSecurityTests(FileUploadApiFactory factory) : IClass
 
         using var form = CreateUpload();
         using HttpResponseMessage accepted = await owner.PostAsync($"/api/files?userId={otherId:D}", form);
+        using var otherForm = CreateUpload(OtherCiphertext);
+        using HttpResponseMessage otherAccepted = await other.PostAsync($"/api/files?userId={ownerId:D}", otherForm);
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, otherAccepted.StatusCode);
         FileMetadataResponse uploaded = Assert.IsType<FileMetadataResponse>(await accepted.Content.ReadFromJsonAsync<FileMetadataResponse>());
+        FileMetadataResponse otherUploaded = Assert.IsType<FileMetadataResponse>(await otherAccepted.Content.ReadFromJsonAsync<FileMetadataResponse>());
         Uri location = Assert.IsType<Uri>(accepted.Headers.Location);
 
         Assert.Equal(uploaded, Assert.Single(await ReadFileListAsync(owner, $"/api/files?userId={otherId:D}")));
-        Assert.Empty(await ReadFileListAsync(other, $"/api/files?userId={ownerId:D}"));
+        Assert.Equal(otherUploaded, Assert.Single(await ReadFileListAsync(other, $"/api/files?userId={ownerId:D}")));
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var metadata = await db.StoredFiles.AsNoTracking().SingleAsync(file => file.Id == uploaded.Id);
+        var otherMetadata = await db.StoredFiles.AsNoTracking().SingleAsync(file => file.Id == otherUploaded.Id);
         Assert.Equal(ownerId, metadata.UserId);
+        Assert.Equal(otherId, otherMetadata.UserId);
         string physicalPath = Path.Combine(factory.StoragePath, metadata.StorageKey);
+        string otherPath = Path.Combine(factory.StoragePath, otherMetadata.StorageKey);
 
         using HttpResponseMessage downloaded = await owner.GetAsync(location, HttpCompletionOption.ResponseHeadersRead);
         Assert.Equal(HttpStatusCode.OK, downloaded.StatusCode);
         Assert.Equal(Ciphertext, await downloaded.Content.ReadAsByteArrayAsync());
         Assert.Equal(Ciphertext, await File.ReadAllBytesAsync(physicalPath));
 
-        using HttpResponseMessage foreignDownload = await other.GetAsync(location);
-        using HttpResponseMessage foreignDelete = await other.DeleteAsync(location);
+        string substitutedOwner = $"{location.AbsolutePath}?userId={ownerId:D}";
+        using HttpResponseMessage foreignDownload = await other.GetAsync(substitutedOwner);
+        using HttpResponseMessage foreignDelete = await other.DeleteAsync(substitutedOwner);
         await AssertProblemAsync(foreignDownload, HttpStatusCode.NotFound);
         await AssertProblemAsync(foreignDelete, HttpStatusCode.NotFound);
+        Assert.True(await db.StoredFiles.AnyAsync(file => file.Id == uploaded.Id && file.UserId == ownerId));
+        Assert.Equal(Ciphertext, await File.ReadAllBytesAsync(physicalPath));
 
         using HttpResponseMessage deleted = await owner.DeleteAsync(location);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         using HttpResponseMessage afterDelete = await owner.GetAsync(location);
         await AssertProblemAsync(afterDelete, HttpStatusCode.NotFound);
         Assert.Empty(await ReadFileListAsync(owner, "/api/files"));
+        Assert.Equal(otherUploaded, Assert.Single(await ReadFileListAsync(other, "/api/files")));
+        Assert.False(await db.StoredFiles.AnyAsync(file => file.Id == uploaded.Id));
         Assert.False(File.Exists(physicalPath));
+        Assert.Equal(OtherCiphertext, await File.ReadAllBytesAsync(otherPath));
     }
 
     private static async Task<Guid> RegisterAndLoginAsync(HttpClient client, string username)
@@ -113,7 +127,8 @@ public sealed class FilesApiSecurityTests(FileUploadApiFactory factory) : IClass
         return user.Id;
     }
 
-    private static MultipartFormDataContent CreateUpload() => new() { { new ByteArrayContent(Ciphertext), "file", "secure.cv" } };
+    private static MultipartFormDataContent CreateUpload(byte[]? bytes = null) =>
+        new() { { new ByteArrayContent(bytes ?? Ciphertext), "file", "secure.cv" } };
 
     private static async Task<FileMetadataResponse[]> ReadFileListAsync(HttpClient client, string path) =>
         Assert.IsType<FileMetadataResponse[]>(await client.GetFromJsonAsync<FileMetadataResponse[]>(path));

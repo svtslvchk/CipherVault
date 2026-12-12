@@ -4,9 +4,11 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CipherVault.Contracts.Files;
+using CipherVault.Server.Configuration;
 using CipherVault.Server.Data;
 using CipherVault.Server.Models;
 using CipherVault.Server.Services;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -56,21 +58,26 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     }
 
     [Fact]
-    public async Task Upload_SavesFilesWithIdenticalDisplayNamesSeparately()
+    public async Task Upload_SavesRepeatedUploadsAndIdenticalNamesSeparately()
     {
         using HttpClient client = await factory.CreateAuthorizedClientAsync();
         using var firstForm = CreateForm([0xA1], "duplicate.cv");
         using var secondForm = CreateForm([0xB2], "duplicate.cv");
+        using var repeatForm = CreateForm([0xA1], "duplicate.cv");
         using HttpResponseMessage firstResponse = await client.PostAsync("/api/files", firstForm);
         using HttpResponseMessage secondResponse = await client.PostAsync("/api/files", secondForm);
+        using HttpResponseMessage repeatResponse = await client.PostAsync("/api/files", repeatForm);
         FileMetadataResponse first = await ReadCreatedAsync(firstResponse);
         FileMetadataResponse second = await ReadCreatedAsync(secondResponse);
+        FileMetadataResponse repeated = await ReadCreatedAsync(repeatResponse);
 
         Assert.Equal("duplicate.cv", first.Name);
         Assert.Equal(first.Name, second.Name);
-        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(first.Name, repeated.Name);
+        Assert.Equal(3, new[] { first.Id, second.Id, repeated.Id }.Distinct().Count());
         Assert.Equal(new byte[] { 0xA1 }, await File.ReadAllBytesAsync(Path.Combine(factory.StoragePath, first.Id.ToString("N"))));
         Assert.Equal(new byte[] { 0xB2 }, await File.ReadAllBytesAsync(Path.Combine(factory.StoragePath, second.Id.ToString("N"))));
+        Assert.Equal(new byte[] { 0xA1 }, await File.ReadAllBytesAsync(Path.Combine(factory.StoragePath, repeated.Id.ToString("N"))));
     }
 
     [Theory]
@@ -163,6 +170,41 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     }
 
     [Fact]
+    public async Task Upload_LeavesNoMetadataOrPartialFileWhenStorageCannotWrite()
+    {
+        string blockedPath = Path.Combine(factory.StoragePath, "blocked-storage");
+        byte[] blocker = [0xA5];
+        await File.WriteAllBytesAsync(blockedPath, blocker);
+        try
+        {
+            await using var server = factory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                    services.PostConfigure<FileStorageOptions>(options => options.RootPath = blockedPath)));
+            using HttpClient authorized = await factory.CreateAuthorizedClientAsync();
+            using HttpClient client = server.CreateClient();
+            client.DefaultRequestHeaders.Authorization = authorized.DefaultRequestHeaders.Authorization;
+            await using var scope = server.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            string[] before = factory.StoredNames();
+            int recordsBefore = await db.StoredFiles.CountAsync();
+            using var form = CreateForm([0xC3], "blocked.cv");
+
+            using HttpResponseMessage response = await client.PostAsync("/api/files", form);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.DoesNotContain(blockedPath, await response.Content.ReadAsStringAsync());
+            Assert.Equal(before, factory.StoredNames());
+            Assert.Equal(blocker, await File.ReadAllBytesAsync(blockedPath));
+            Assert.Equal(recordsBefore, await db.StoredFiles.CountAsync());
+        }
+        finally
+        {
+            File.Delete(blockedPath);
+        }
+    }
+
+    [Fact]
     public async Task OpenApi_DescribesRequiredMultipartFileAndBearerAuthentication()
     {
         using HttpClient client = factory.CreateClient();
@@ -193,12 +235,9 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
     }
 }
 
-public sealed class FileUploadApiFactory : AuthApiFactory
+public class FileUploadApiFactory : AuthApiFactory
 {
     internal const int MaxUploadBytes = 1024;
-    private readonly DirectoryInfo _storage = Directory.CreateTempSubdirectory("ciphervault-upload-");
-
-    internal string StoragePath => _storage.FullName;
 
     internal string[] StoredNames() => Directory.EnumerateFiles(StoragePath).Order(StringComparer.Ordinal).ToArray();
 
@@ -217,21 +256,8 @@ public sealed class FileUploadApiFactory : AuthApiFactory
     {
         builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["FileStorage:RootPath"] = StoragePath,
             ["FileStorage:MaxUploadBytes"] = MaxUploadBytes.ToString(CultureInfo.InvariantCulture)
         }));
         return base.CreateHost(builder);
-    }
-
-    public override async ValueTask DisposeAsync()
-    {
-        try
-        {
-            await base.DisposeAsync();
-        }
-        finally
-        {
-            _storage.Delete(recursive: true);
-        }
     }
 }

@@ -7,8 +7,10 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CipherVault.Contracts.Authentication;
+using CipherVault.Server.Configuration;
 using CipherVault.Server.Controllers;
 using CipherVault.Server.Data;
+using CipherVault.Server.Models;
 using CipherVault.Server.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -17,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace CipherVault.Tests.Server;
@@ -26,6 +29,16 @@ public sealed class AuthApiTests(AuthApiFactory factory) : IClassFixture<AuthApi
     private const string Password = "  CipherVault test password  ";
 
     [Fact]
+    public async Task Health_ReturnsHealthyWithoutCredentials()
+    {
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage response = await client.GetAsync("/api/health");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new HealthResponse("Healthy"), await response.Content.ReadFromJsonAsync<HealthResponse>());
+    }
+
+    [Fact]
     public async Task RegisterLoginAndGetCurrentUser_ReturnOnlyPublicFields()
     {
         using HttpClient client = factory.CreateClient();
@@ -33,6 +46,14 @@ public sealed class AuthApiTests(AuthApiFactory factory) : IClassFixture<AuthApi
         Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
         CurrentUserResponse registered = await ReadPublicUserAsync(registration);
         Assert.Equal("Café", registered.Username);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        User stored = await db.Users.AsNoTracking().SingleAsync(user => user.Id == registered.Id);
+        var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
+        Assert.NotEqual(Password, stored.PasswordHash);
+        Assert.StartsWith("pbkdf2-sha256$", stored.PasswordHash);
+        Assert.True(hasher.VerifyPassword(Password, stored.PasswordHash));
 
         LoginResponse login = await LoginAsync(client, registered.Username, Password);
         using HttpResponseMessage response = await GetMeAsync(client, login.AccessToken);
@@ -55,6 +76,7 @@ public sealed class AuthApiTests(AuthApiFactory factory) : IClassFixture<AuthApi
 
     [Theory]
     [InlineData("register", "  ", Password)]
+    [InlineData("register", "valid-name", "short")]
     [InlineData("login", "valid-name", "short")]
     public async Task AuthEndpoints_RejectInvalidInput(string route, string username, string password)
     {
@@ -217,7 +239,10 @@ public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifet
     private const string Audience = "CipherVault.Client";
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(64);
     private readonly SqliteConnection _database = new($"Data Source=auth-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False;Foreign Keys=True");
+    private readonly DirectoryInfo _storage = Directory.CreateTempSubdirectory("ciphervault-api-");
     private Guid _tokenUserId;
+
+    internal string StoragePath => _storage.FullName;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.UseEnvironment(Environments.Development);
 
@@ -226,6 +251,7 @@ public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifet
         builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:DefaultConnection"] = _database.ConnectionString,
+            ["FileStorage:RootPath"] = StoragePath,
             ["Jwt:SecretKey"] = Convert.ToBase64String(_key),
             ["Jwt:Issuer"] = Issuer,
             ["Jwt:Audience"] = Audience,
@@ -242,6 +268,7 @@ public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifet
         var configuration = new SqliteConnectionStringBuilder(db.Database.GetConnectionString());
         Assert.Equal(SqliteOpenMode.Memory, configuration.Mode);
         Assert.Equal(new SqliteConnectionStringBuilder(_database.ConnectionString).DataSource, configuration.DataSource);
+        Assert.Equal(StoragePath, scope.ServiceProvider.GetRequiredService<IOptions<FileStorageOptions>>().Value.RootPath);
         await db.Database.MigrateAsync();
         var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
         RegistrationResult registration = await auth.RegisterAsync(new RegisterRequest
@@ -260,7 +287,14 @@ public class AuthApiFactory : WebApplicationFactory<AuthController>, IAsyncLifet
         }
         finally
         {
-            await _database.DisposeAsync();
+            try
+            {
+                await _database.DisposeAsync();
+            }
+            finally
+            {
+                _storage.Delete(recursive: true);
+            }
         }
     }
 
