@@ -18,7 +18,9 @@ public sealed class MacGuffinCipherTests
     public void BlockOperations_RoundTripSeededBlocksAndReuseEachCipher()
     {
         var random = new Random(0x4D4347);
+        var ciphertextRandom = new Random(0x435458);
         byte[] key = new byte[16];
+        byte[] arbitraryCiphertext = new byte[8];
 
         for (int keyIndex = 0; keyIndex < 40; keyIndex++)
         {
@@ -52,7 +54,20 @@ public sealed class MacGuffinCipherTests
 
             cipher.EncryptBlock(plaintexts[0], output);
             Assert.Equal(ciphertexts[0], output);
+
+            ciphertextRandom.NextBytes(arbitraryCiphertext);
+            AssertCiphertextRoundTrip(cipher, arbitraryCiphertext);
         }
+    }
+
+    [Theory]
+    [InlineData("00000000000000000000000000000000", "0000000000000000")]
+    [InlineData("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", "FFFFFFFFFFFFFFFF")]
+    public void BlockRoundTrip_RestoresFixedCiphertext(string keyHex, string ciphertextHex)
+    {
+        ISymmetricCipher cipher = new MacGuffinCipher(Convert.FromHexString(keyHex));
+
+        AssertCiphertextRoundTrip(cipher, Convert.FromHexString(ciphertextHex));
     }
 
     [Fact]
@@ -120,5 +135,19 @@ public sealed class MacGuffinCipherTests
                 cipher.DecryptBlock(buffer.AsSpan(0, 8), buffer.AsSpan(outputOffset, 8)));
             Assert.Equal(original, buffer);
         }
+    }
+
+    private static void AssertCiphertextRoundTrip(ISymmetricCipher cipher, byte[] ciphertext)
+    {
+        byte[] original = (byte[])ciphertext.Clone();
+        byte[] plaintext = new byte[8];
+        byte[] recovered = new byte[8];
+        Array.Fill(recovered, original[0] == 0 ? byte.MaxValue : (byte)0);
+
+        cipher.DecryptBlock(ciphertext, plaintext);
+        Assert.Equal(original, ciphertext);
+        cipher.EncryptBlock(plaintext, recovered);
+
+        Assert.Equal(original, recovered);
     }
 }
