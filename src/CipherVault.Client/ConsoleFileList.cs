@@ -72,11 +72,12 @@ internal sealed class ConsoleFileList(FilesApiClient files, TextReader input, Te
             return;
         }
 
-        output.WriteLine($"{"№",4}  {"Размер, байт",19}  {"Загружен (UTC)",-19}  {"Идентификатор",-36}  Имя");
+        output.WriteLine($"{"№",4}  {"Размер, байт",19}  {"Загружен (UTC)",-19}  {"Идентификатор",-36}  Виртуальный путь");
         for (int index = 0; index < entries.Count; index++)
         {
             FileMetadataResponse file = entries[index];
-            output.WriteLine($"{index + 1,4}  {file.SizeBytes,19}  {FormatUploadTime(file)}  {file.Id:D}  {ConsoleText.Safe(file.Name)}");
+            string path = file.VirtualPath.Length > 0 ? file.VirtualPath : file.Name;
+            output.WriteLine($"{index + 1,4}  {file.SizeBytes,19}  {FormatUploadTime(file)}  {file.Id:D}  {ConsoleText.Safe(path)}");
         }
     }
 

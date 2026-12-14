@@ -31,8 +31,14 @@ public sealed class FilesApiTests(AuthApiFactory factory) : IClassFixture<AuthAp
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Collection(body.RootElement.EnumerateArray(),
-            item => AssertMetadata(item, new FileMetadataResponse(newer.Id, "résumé.cv", 256, UploadTime.AddDays(1))),
-            item => AssertMetadata(item, new FileMetadataResponse(older.Id, "old.cv", 128, UploadTime)));
+            item => AssertMetadata(item, new FileMetadataResponse(newer.Id, "résumé.cv", 256, UploadTime.AddDays(1))
+            {
+                VirtualPath = "/documents/reports/résumé.cv"
+            }),
+            item => AssertMetadata(item, new FileMetadataResponse(older.Id, "old.cv", 128, UploadTime)
+            {
+                VirtualPath = "/documents/old.cv"
+            }));
     }
 
     [Fact]
@@ -84,7 +90,7 @@ public sealed class FilesApiTests(AuthApiFactory factory) : IClassFixture<AuthAp
 
     private static void AssertMetadata(JsonElement item, FileMetadataResponse expected)
     {
-        Assert.Equal(new[] { "id", "name", "sizeBytes", "uploadedAtUtc" },
+        Assert.Equal(new[] { "id", "name", "sizeBytes", "uploadedAtUtc", "virtualPath" },
             item.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal(expected, item.Deserialize<FileMetadataResponse>(JsonSerializerOptions.Web));
         Assert.Equal(DateTimeKind.Utc, item.GetProperty("uploadedAtUtc").GetDateTime().Kind);

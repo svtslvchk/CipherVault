@@ -14,7 +14,10 @@ public sealed class FileMetadataService(
             .Where(file => file.UserId == ownerId)
             .OrderByDescending(file => file.CreatedAtUtc)
             .ThenBy(file => file.Id)
-            .Select(file => new FileMetadataResponse(file.Id, Path.GetFileName(file.VirtualPath), file.SizeBytes, file.CreatedAtUtc))
+            .Select(file => new FileMetadataResponse(file.Id, Path.GetFileName(file.VirtualPath), file.SizeBytes, file.CreatedAtUtc)
+            {
+                VirtualPath = file.VirtualPath
+            })
             .ToListAsync(cancellationToken);
 
     internal async Task<(Stream Content, string Name)?> OpenDownloadAsync(
@@ -73,7 +76,7 @@ public sealed class FileMetadataService(
             throw;
         }
 
-        return new FileMetadataResponse(id, name, file.Length, uploadedAt);
+        return new FileMetadataResponse(id, name, file.Length, uploadedAt) { VirtualPath = storedFile.VirtualPath };
     }
 
     internal async Task<bool> DeleteAsync(Guid ownerId, Guid fileId, CancellationToken cancellationToken)

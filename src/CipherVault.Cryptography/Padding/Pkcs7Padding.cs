@@ -45,7 +45,7 @@ public static class Pkcs7Padding
         return data[..dataLength].ToArray();
     }
 
-    private static void ValidateBlockSize(int blockSize)
+    internal static void ValidateBlockSize(int blockSize)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(blockSize, 2);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(blockSize, (int)byte.MaxValue);

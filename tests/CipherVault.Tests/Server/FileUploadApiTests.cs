@@ -35,6 +35,7 @@ public sealed class FileUploadApiTests(FileUploadApiFactory factory) : IClassFix
         Assert.Equal(owner.Id, saved.UserId);
         Assert.Equal("résumé.cv", uploaded.Name);
         Assert.Equal($"/{uploaded.Id:N}/résumé.cv", saved.VirtualPath);
+        Assert.Equal(saved.VirtualPath, uploaded.VirtualPath);
         Assert.Equal(ciphertext.Length, saved.SizeBytes);
         Assert.Equal(saved.SizeBytes, uploaded.SizeBytes);
         Assert.Equal(saved.CreatedAtUtc, uploaded.UploadedAtUtc);
