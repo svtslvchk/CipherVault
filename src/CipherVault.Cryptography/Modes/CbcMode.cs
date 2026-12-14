@@ -11,13 +11,8 @@ public sealed class CbcMode : IBlockCipherMode
     public CbcMode(ISymmetricCipher cipher, ReadOnlySpan<byte> iv)
     {
         BlockSizeInBytes = BlockModeBuffers.GetBlockSize(cipher);
-        if (iv.Length != BlockSizeInBytes)
-        {
-            throw new ArgumentException("The IV must have the same length as a cipher block.", nameof(iv));
-        }
-
         _cipher = cipher;
-        _iv = iv.ToArray();
+        _iv = BlockModeBuffers.CopyIv(iv, BlockSizeInBytes);
     }
 
     public int BlockSizeInBytes { get; }
@@ -38,8 +33,7 @@ public sealed class CbcMode : IBlockCipherMode
 
         for (int offset = 0; offset < input.Length; offset += BlockSizeInBytes)
         {
-            input.Slice(offset, BlockSizeInBytes).CopyTo(mixed);
-            XorWithBlock(mixed, previous);
+            BlockModeBuffers.Xor(input.Slice(offset, BlockSizeInBytes), previous, mixed);
             Span<byte> ciphertext = output.Slice(offset, BlockSizeInBytes);
             _cipher.EncryptBlock(mixed, ciphertext);
             previous = ciphertext;
@@ -57,16 +51,8 @@ public sealed class CbcMode : IBlockCipherMode
             ReadOnlySpan<byte> ciphertext = input.Slice(offset, BlockSizeInBytes);
             Span<byte> plaintext = output.Slice(offset, BlockSizeInBytes);
             _cipher.DecryptBlock(ciphertext, plaintext);
-            XorWithBlock(plaintext, previous);
+            BlockModeBuffers.Xor(plaintext, previous, plaintext);
             previous = ciphertext;
-        }
-    }
-
-    private static void XorWithBlock(Span<byte> block, ReadOnlySpan<byte> mask)
-    {
-        for (int index = 0; index < block.Length; index++)
-        {
-            block[index] ^= mask[index];
         }
     }
 }

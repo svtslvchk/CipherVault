@@ -30,6 +30,8 @@ public sealed class ConsoleFileListTests(FileUploadApiFactory server) : IClassFi
         Assert.Contains("Введите номер от 1 до 2", output.ToString());
         Assert.Contains(selected.Id.ToString("D"), output.ToString());
         Assert.Contains(selected.Name, output.ToString());
+        Assert.Contains("Виртуальный путь", output.ToString());
+        Assert.Contains($"/{selected.Id:N}/{selected.Name}", output.ToString());
 
         Assert.Empty(await other.Files.ListAsync());
         using var foreignDownload = new MemoryStream();

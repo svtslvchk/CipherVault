@@ -33,4 +33,22 @@ internal static class BlockModeBuffers
             throw new ArgumentException("The input and output buffers must be disjoint.", nameof(output));
         }
     }
+
+    internal static byte[] CopyIv(ReadOnlySpan<byte> iv, int blockSize)
+    {
+        if (iv.Length != blockSize)
+        {
+            throw new ArgumentException("The IV must have the same length as a cipher block.", nameof(iv));
+        }
+
+        return iv.ToArray();
+    }
+
+    internal static void Xor(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, Span<byte> output)
+    {
+        for (int index = 0; index < output.Length; index++)
+        {
+            output[index] = (byte)(left[index] ^ right[index]);
+        }
+    }
 }
